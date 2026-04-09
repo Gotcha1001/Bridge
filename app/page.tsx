@@ -11,21 +11,25 @@ import { useEffect } from "react";
 const FEATURES = [
   {
     title: "Real-Time Multiplayer",
-    description: "Play live Texas Hold'em with friends or players around the world with instant updates powered by Convex.",
+    description:
+      "Play live Contract Bridge with friends or players around the world. Full bidding system and trick-taking powered by Convex.",
     icon: "🌍",
   },
   {
-    title: "Private Game Rooms",
-    description: "Create a room, set your blinds and starting stack, invite friends or fill seats with AI bots.",
-    icon: "🏠",
+    title: "Full Bidding System",
+    description:
+      "Bid your contract — 1NT to 7♠. Doubles, redoubles, and partnership bidding all supported for a true Bridge experience.",
+    icon: "🎤",
   },
   {
-    title: "Hand History & Stats",
-    description: "Track every hand — win rate, chips won, best hands, and a live leaderboard across all players.",
+    title: "Scoring & History",
+    description:
+      "Track every hand — trick scores, overtricks, game bonuses, slams, and a running total. First team to reach the target wins.",
     icon: "📊",
   },
 ];
 
+// Demo hand cards for hero
 const DEMO_CARDS = [
   { rank: "A", suit: "♠", color: "#1f2937", rotate: -18, x: -110, y: 10 },
   { rank: "K", suit: "♥", color: "#c0392b", rotate: -6, x: -55, y: -12 },
@@ -43,16 +47,16 @@ export default function Home() {
   }, [isSignedIn, router]);
 
   return (
-    <main className="relative min-h-screen flex flex-col items-center justify-center px-6 text-center overflow-hidden bg-white dark:bg-emerald-950">
-      {/* Animated blobs */}
+    <main className="relative min-h-screen flex flex-col items-center justify-center px-6 text-center overflow-hidden bg-white dark:bg-indigo-950">
+      {/* Animated background blobs */}
       <div className="hidden dark:block absolute inset-0 overflow-hidden pointer-events-none">
         <motion.div
-          className="absolute top-[-250px] left-[-250px] w-[700px] h-[700px] rounded-full bg-emerald-900 opacity-40"
+          className="absolute top-[-250px] left-[-250px] w-[700px] h-[700px] rounded-full bg-indigo-900 opacity-40"
           animate={{ scale: [1, 1.3, 1], x: [0, 120, 0], y: [0, -80, 0] }}
           transition={{ duration: 25, repeat: Infinity, repeatType: "mirror" }}
         />
         <motion.div
-          className="absolute bottom-[-300px] right-[-300px] w-[800px] h-[800px] rounded-full bg-teal-950 opacity-30"
+          className="absolute bottom-[-300px] right-[-300px] w-[800px] h-[800px] rounded-full bg-purple-950 opacity-30"
           animate={{ scale: [1, 1.25, 1], x: [0, -100, 0], y: [0, 100, 0] }}
           transition={{ duration: 30, repeat: Infinity, repeatType: "mirror" }}
         />
@@ -90,19 +94,19 @@ export default function Home() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.7 }}
       >
-        Play Poker Online
-        <span className="block text-emerald-600 dark:text-emerald-400 mt-2">
+        Play Bridge Online
+        <span className="block text-indigo-600 dark:text-indigo-400 mt-2">
           With Anyone, Anywhere
         </span>
       </motion.h1>
 
       <motion.p
-        className="mt-5 text-gray-600 dark:text-emerald-200 text-lg max-w-xl relative z-10"
+        className="mt-5 text-gray-600 dark:text-indigo-200 text-lg max-w-xl relative z-10"
         initial={{ opacity: 0, y: 30 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.2, duration: 0.7 }}
       >
-        Real-time multiplayer Texas Hold&apos;em with global matchmaking, AI bots, and instant room sharing. No downloads required.
+        Real-time multiplayer Contract Bridge with full bidding, AI bots, and instant room sharing. No downloads required.
       </motion.p>
 
       {/* CTAs */}
@@ -115,7 +119,7 @@ export default function Home() {
         {isSignedIn ? (
           <Button
             size="lg"
-            className="text-lg px-10 py-6 bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-700 dark:hover:bg-emerald-600 text-white shadow-lg"
+            className="text-lg px-10 py-6 bg-indigo-600 hover:bg-indigo-500 dark:bg-indigo-700 dark:hover:bg-indigo-600 text-white shadow-lg"
             onClick={() => router.push("/lobby")}
           >
             Enter Lobby →
@@ -123,13 +127,16 @@ export default function Home() {
         ) : (
           <>
             <SignInButton mode="modal" forceRedirectUrl="/lobby">
-              <Button size="lg" className="text-lg px-10 py-6 bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg">
+              <Button size="lg" className="text-lg px-10 py-6 bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg">
                 Sign In to Play
               </Button>
             </SignInButton>
             <Link href="/sign-up">
-              <Button variant="outline" size="lg"
-                className="text-lg px-10 py-6 border-emerald-500 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/30">
+              <Button
+                variant="outline"
+                size="lg"
+                className="text-lg px-10 py-6 border-indigo-500 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/30"
+              >
                 Create Account
               </Button>
             </Link>
@@ -148,22 +155,29 @@ export default function Home() {
         {FEATURES.map((feature, index) => (
           <motion.div
             key={index}
-            className="p-6 rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-white/70 dark:bg-emerald-950/50 shadow-lg backdrop-blur-sm text-left"
+            className="p-6 rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-white/70 dark:bg-indigo-950/50 shadow-lg backdrop-blur-sm text-left"
             variants={{ hidden: { opacity: 0, y: 40 }, visible: { opacity: 1, y: 0 } }}
             transition={{ duration: 0.7 }}
           >
             <div className="text-4xl mb-3">{feature.icon}</div>
-            <h3 className="text-lg font-semibold mb-2 text-emerald-700 dark:text-emerald-300">{feature.title}</h3>
-            <p className="text-sm text-gray-600 dark:text-emerald-200">{feature.description}</p>
+            <h3 className="text-lg font-semibold mb-2 text-indigo-700 dark:text-indigo-300">
+              {feature.title}
+            </h3>
+            <p className="text-sm text-gray-600 dark:text-indigo-200">{feature.description}</p>
           </motion.div>
         ))}
       </motion.div>
 
       {/* Footer CTA */}
-      <motion.div className="mt-20 mb-12 relative z-10" initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} transition={{ duration: 0.8 }}>
+      <motion.div
+        className="mt-20 mb-12 relative z-10"
+        initial={{ opacity: 0, y: 20 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.8 }}
+      >
         <h2 className="text-3xl font-bold mb-4 text-black dark:text-white">Ready to Play?</h2>
         <Link href={isSignedIn ? "/lobby" : "/sign-up"}>
-          <Button size="lg" className="bg-emerald-600 hover:bg-emerald-500 text-white px-12 py-6 text-lg shadow-xl">
+          <Button size="lg" className="bg-indigo-600 hover:bg-indigo-500 text-white px-12 py-6 text-lg shadow-xl">
             Start a Game →
           </Button>
         </Link>

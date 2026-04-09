@@ -34,24 +34,23 @@ export const createRoom = mutation({
     hostId: v.string(),
     hostName: v.string(),
     avatarUrl: v.optional(v.string()),
-    maxPlayers: v.number(),
-    bigBlind: v.optional(v.number()),
-    startingChips: v.optional(v.number()),
+    targetScore: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const bb = args.bigBlind ?? 20;
-    const startChips = args.startingChips ?? 1000;
+    const targetScore = args.targetScore ?? 100;
+
     const roomId = await ctx.db.insert("rooms", {
       name: args.name,
       hostId: args.hostId,
       hostName: args.hostName,
       status: "waiting",
-      maxPlayers: args.maxPlayers,
+      maxPlayers: 4, // Bridge always has 4 players
       playerIds: [args.hostId],
-      bigBlind: bb,
-      startingChips: startChips,
+      targetScore,
       createdAt: Date.now(),
     });
+
+    // Host sits North (seat 0), team 0 (NS)
     await ctx.db.insert("players", {
       roomId,
       userId: args.hostId,
@@ -60,9 +59,10 @@ export const createRoom = mutation({
       isBot: false,
       isReady: false,
       isConnected: true,
-      chips: startChips,
-      seatIndex: 0,
+      teamIndex: 0, // NS team
+      seatIndex: 0, // North
     });
+
     return roomId;
   },
 });
@@ -86,9 +86,13 @@ export const joinRoom = mutation({
       .withIndex("by_room", (q) => q.eq("roomId", args.roomId))
       .collect();
 
+    const seatIndex = players.length; // 0=N, 1=E, 2=S, 3=W
+    const teamIndex = seatIndex % 2 === 0 ? 0 : 1; // Even seats = NS, Odd = EW
+
     await ctx.db.patch(args.roomId, {
       playerIds: [...room.playerIds, args.userId],
     });
+
     await ctx.db.insert("players", {
       roomId: args.roomId,
       userId: args.userId,
@@ -97,9 +101,10 @@ export const joinRoom = mutation({
       isBot: false,
       isReady: false,
       isConnected: true,
-      chips: room.startingChips,
-      seatIndex: players.length,
+      teamIndex,
+      seatIndex,
     });
+
     return args.roomId;
   },
 });
@@ -116,14 +121,18 @@ export const addBot = mutation({
       .query("players")
       .withIndex("by_room", (q) => q.eq("roomId", args.roomId))
       .collect();
+
     const botCount = players.filter((p) => p.isBot).length;
-    const botNames = ["Bot Ace", "Bot River", "Bot Bluff", "Bot Royal"];
+    const SEAT_NAMES = ["North", "East", "South", "West"];
+    const seatIndex = players.length;
+    const teamIndex = seatIndex % 2 === 0 ? 0 : 1;
     const botId = `bot_${Date.now()}`;
-    const botName = botNames[botCount] ?? `Bot ${botCount + 1}`;
+    const botName = `Bot ${SEAT_NAMES[seatIndex] ?? botCount + 1}`;
 
     await ctx.db.patch(args.roomId, {
       playerIds: [...room.playerIds, botId],
     });
+
     await ctx.db.insert("players", {
       roomId: args.roomId,
       userId: botId,
@@ -131,8 +140,8 @@ export const addBot = mutation({
       isBot: true,
       isReady: true,
       isConnected: true,
-      chips: room.startingChips,
-      seatIndex: players.length,
+      teamIndex,
+      seatIndex,
     });
   },
 });
@@ -142,13 +151,16 @@ export const leaveRoom = mutation({
   handler: async (ctx, args) => {
     const room = await ctx.db.get(args.roomId);
     if (!room) return;
+
     const player = await ctx.db
       .query("players")
       .withIndex("by_user_room", (q) =>
-        q.eq("userId", args.userId).eq("roomId", args.roomId)
+        q.eq("userId", args.userId).eq("roomId", args.roomId),
       )
       .first();
+
     if (player) await ctx.db.delete(player._id);
+
     const newIds = room.playerIds.filter((id) => id !== args.userId);
     if (newIds.length === 0) {
       await ctx.db.delete(args.roomId);
@@ -157,9 +169,10 @@ export const leaveRoom = mutation({
       const hostPlayer = await ctx.db
         .query("players")
         .withIndex("by_user_room", (q) =>
-          q.eq("userId", newHostId).eq("roomId", args.roomId)
+          q.eq("userId", newHostId).eq("roomId", args.roomId),
         )
         .first();
+
       await ctx.db.patch(args.roomId, {
         playerIds: newIds,
         hostId: newHostId,
@@ -175,7 +188,7 @@ export const setReady = mutation({
     const player = await ctx.db
       .query("players")
       .withIndex("by_user_room", (q) =>
-        q.eq("userId", args.userId).eq("roomId", args.roomId)
+        q.eq("userId", args.userId).eq("roomId", args.roomId),
       )
       .first();
     if (player) await ctx.db.patch(player._id, { isReady: args.isReady });

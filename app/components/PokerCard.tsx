@@ -3,9 +3,8 @@
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 
-// Card string format: "AS" = Ace of Spades, "KH" = King of Hearts, etc.
-// Ranks: 2-9, T, J, Q, K, A
-// Suits: S (♠), H (♥), D (♦), C (♣)
+// Card string format must always be canonical: "AH", "2D", "TS", etc.
+// We normalize any incoming Unicode symbols (♥ ♦ ♠ ♣) to letters.
 
 const SUIT_SYMBOL: Record<string, string> = {
   S: "♠",
@@ -22,6 +21,35 @@ const RANK_DISPLAY: Record<string, string> = {
   A: "A",
 };
 
+const SUIT_NORMALIZE: Record<string, string> = {
+  "♠": "S",
+  "♥": "H",
+  "♦": "D",
+  "♣": "C",
+  S: "S",
+  H: "H",
+  D: "D",
+  C: "C",
+};
+
+function normalizeCard(card: string): string {
+  if (!card || card.length < 2) return card;
+  const rank = card.slice(0, -1);
+  const rawSuit = card.slice(-1);
+  const normalizedSuit = SUIT_NORMALIZE[rawSuit] ?? rawSuit;
+  return rank + normalizedSuit;
+}
+
+export function parseCardString(card: string): { rank: string; suit: string } {
+  if (!card || card.length < 2) return { rank: "", suit: "" };
+
+  const normalizedCard = normalizeCard(card);
+  const rank = normalizedCard.slice(0, -1);
+  const suit = normalizedCard.slice(-1);
+
+  return { rank, suit };
+}
+
 function getRankDisplay(rank: string): string {
   return RANK_DISPLAY[rank] ?? rank;
 }
@@ -30,12 +58,8 @@ function isRedSuit(suit: string): boolean {
   return suit === "H" || suit === "D";
 }
 
-export function parseCardString(card: string): { rank: string; suit: string } {
-  return { rank: card.slice(0, -1), suit: card.slice(-1) };
-}
-
 interface PokerCardProps {
-  card?: string; // e.g. "AS", "KH" — undefined = face-down
+  card?: string; // e.g. "AH", "2D", "TS" — or with Unicode symbols (will be normalized)
   size?: "sm" | "md" | "lg" | "xl";
   isPlayable?: boolean;
   isSelected?: boolean;
@@ -96,12 +120,7 @@ export function PokerCard({
   if (faceDownCard) {
     return (
       <motion.div
-        className={cn(
-          "relative select-none flex-shrink-0",
-          s.outer,
-          s.radius,
-          className
-        )}
+        className={cn("relative select-none flex-shrink-0", s.outer, s.radius, className)}
         style={{ boxShadow: "0 4px 14px rgba(0,0,0,0.5)" }}
         initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}
@@ -114,7 +133,6 @@ export function PokerCard({
               "radial-gradient(ellipse at 38% 32%, #1e3a7b 0%, #0d1f5c 40%, #07113a 70%, #030a22 100%)",
           }}
         >
-          {/* Card back diamond pattern */}
           <div
             className="absolute inset-[4px] rounded-lg"
             style={{
@@ -128,7 +146,7 @@ export function PokerCard({
               className="font-black text-white/20 tracking-[0.15em]"
               style={{ fontSize: size === "sm" ? "0.45rem" : "0.6rem" }}
             >
-              POKER
+              BRIDGE
             </span>
           </div>
         </div>
@@ -136,7 +154,9 @@ export function PokerCard({
     );
   }
 
-  const { rank, suit } = parseCardString(card!);
+  // Normalize card (handles both "AH" and "A♥")
+  const normalizedCard = normalizeCard(card!);
+  const { rank, suit } = parseCardString(normalizedCard);
   const isRed = isRedSuit(suit);
   const rankDisplay = getRankDisplay(rank);
   const suitSymbol = SUIT_SYMBOL[suit] ?? suit;
@@ -176,14 +196,13 @@ export function PokerCard({
           className={cn("absolute inset-[2px] pointer-events-none", s.radius)}
           style={{ border: "0.5px solid rgba(0,0,0,0.07)" }}
         />
+
         {/* Top-left corner */}
-        <div
-          className={`absolute top-[3px] left-[4px] leading-tight`}
-          style={{ color: textColor }}
-        >
+        <div className={`absolute top-[3px] left-[4px] leading-tight`} style={{ color: textColor }}>
           <div className={cn("font-black leading-none", s.corner)}>{rankDisplay}</div>
           <div className={cn("leading-none", s.suit)}>{suitSymbol}</div>
         </div>
+
         {/* Center suit */}
         <div
           className="absolute inset-0 flex items-center justify-center"
@@ -191,6 +210,7 @@ export function PokerCard({
         >
           <span className={cn("font-black", s.center)}>{suitSymbol}</span>
         </div>
+
         {/* Bottom-right corner (rotated) */}
         <div
           className={`absolute bottom-[3px] right-[4px] leading-tight rotate-180`}
@@ -199,6 +219,7 @@ export function PokerCard({
           <div className={cn("font-black leading-none", s.corner)}>{rankDisplay}</div>
           <div className={cn("leading-none", s.suit)}>{suitSymbol}</div>
         </div>
+
         {/* Playable glow overlay */}
         {isPlayable && (
           <motion.div
@@ -206,8 +227,7 @@ export function PokerCard({
             animate={{ opacity: [0, 0.4, 0] }}
             transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
             style={{
-              background:
-                "radial-gradient(ellipse at 50% 50%, rgba(245,158,11,0.35) 0%, transparent 70%)",
+              background: "radial-gradient(ellipse at 50% 50%, rgba(245,158,11,0.35) 0%, transparent 70%)",
             }}
           />
         )}
@@ -216,14 +236,8 @@ export function PokerCard({
   );
 }
 
-// Convenience: render multiple community cards with placeholders
-export function CommunityCards({
-  cards,
-  total = 5,
-}: {
-  cards: string[];
-  total?: number;
-}) {
+// Convenience component for community cards (kept for compatibility)
+export function CommunityCards({ cards, total = 5 }: { cards: string[]; total?: number }) {
   return (
     <div className="flex items-center gap-2 flex-wrap justify-center">
       {Array.from({ length: total }).map((_, i) => (

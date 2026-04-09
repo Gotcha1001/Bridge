@@ -2,7 +2,7 @@
 const authConfig = {
   providers: [
     {
-      domain: "https://noble-goldfish-47.clerk.accounts.dev",
+      domain: "https://stable-terrapin-93.clerk.accounts.dev",
       applicationID: "convex", // ← must be "convex", not a dynamic env var
     },
   ],

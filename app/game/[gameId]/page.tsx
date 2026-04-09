@@ -10,7 +10,6 @@ import { motion } from "framer-motion";
 import { WaitingRoom } from "@/app/components/WaitingRoom";
 import { GameBoard } from "@/app/components/Gameboard";
 
-
 interface Props {
   params: Promise<{ roomId: string }>;
 }
@@ -27,16 +26,25 @@ export default function GamePage({ params }: Props) {
   if (!isLoaded || room === undefined || players === undefined) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-6">
-        <motion.div className="flex gap-3" animate={{ opacity: [0.4, 1, 0.4] }} transition={{ duration: 1.4, repeat: Infinity }}>
+        <motion.div
+          className="flex gap-3"
+          animate={{ opacity: [0.4, 1, 0.4] }}
+          transition={{ duration: 1.4, repeat: Infinity }}
+        >
           {["♠", "♥", "♦", "♣"].map((s, i) => (
-            <motion.span key={i} className="text-4xl text-white"
+            <motion.span
+              key={i}
+              className="text-4xl text-white"
               animate={{ y: [0, -12, 0] }}
-              transition={{ duration: 0.8, delay: i * 0.15, repeat: Infinity }}>
+              transition={{ duration: 0.8, delay: i * 0.15, repeat: Infinity }}
+            >
               {s}
             </motion.span>
           ))}
         </motion.div>
-        <p className="text-gray-500 dark:text-emerald-300 text-lg font-medium">Loading table...</p>
+        <p className="text-gray-500 dark:text-indigo-300 text-lg font-medium">
+          Loading table…
+        </p>
       </div>
     );
   }
