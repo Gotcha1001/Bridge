@@ -4,34 +4,58 @@ import { internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 
+// ─── CARD NORMALIZER ────────────────────────────────────────────────────────
+const SUIT_NORMALIZE: Record<string, string> = {
+  "♠": "S",
+  "♥": "H",
+  "♦": "D",
+  "♣": "C",
+  S: "S",
+  H: "H",
+  D: "D",
+  C: "C",
+};
+
+function normalizeCard(card: string): string {
+  if (!card || card.length < 2) return card;
+  const rank = card.slice(0, -1);
+  const rawSuit = card.slice(-1);
+  const normalizedSuit = SUIT_NORMALIZE[rawSuit] ?? rawSuit;
+  return rank + normalizedSuit;
+}
+
+function normalizeHand(hand: string[]): string[] {
+  return hand.map(normalizeCard);
+}
+
+function normalizeHands(handsObj: Record<string, string[]>): Record<string, string[]> {
+  const normalized: Record<string, string[]> = {};
+  for (const [playerId, hand] of Object.entries(handsObj)) {
+    normalized[playerId] = normalizeHand(hand);
+  }
+  return normalized;
+}
+
 // ─── Card Types & Deck ────────────────────────────────────────────────────────
+
 const SUITS = ["S", "H", "D", "C"] as const;
-const RANKS = [
-  "2",
-  "3",
-  "4",
-  "5",
-  "6",
-  "7",
-  "8",
-  "9",
-  "T",
-  "J",
-  "Q",
-  "K",
-  "A",
-] as const;
+const RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "T", "J", "Q", "K", "A"] as const;
 type Suit = (typeof SUITS)[number];
 type Rank = (typeof RANKS)[number];
+
+const SUIT_ORDER: Record<string, number> = { C: 0, D: 1, H: 2, S: 3 };
+
+function rankValue(rank: string): number {
+  return RANKS.indexOf(rank as Rank);
+}
 
 function makeCard(rank: Rank, suit: Suit): string {
   return rank + suit;
 }
+
 function parseCard(card: string): { rank: Rank; suit: Suit } {
-  return { rank: card.slice(0, -1) as Rank, suit: card.slice(-1) as Suit };
-}
-function rankValue(rank: string): number {
-  return RANKS.indexOf(rank as Rank);
+  const normalized = normalizeCard(card);
+  return { rank: normalized.slice(0, -1) as Rank, suit: normalized.slice(-1) as Suit };
 }
 
 function createDeck(): string[] {
@@ -40,6 +64,7 @@ function createDeck(): string[] {
     for (const rank of RANKS) deck.push(makeCard(rank, suit));
   return shuffle(deck);
 }
+
 function shuffle<T>(array: T[]): T[] {
   const arr = [...array];
   for (let i = arr.length - 1; i > 0; i--) {
@@ -49,53 +74,386 @@ function shuffle<T>(array: T[]): T[] {
   return arr;
 }
 
-// ─── Typed document shapes ────────────────────────────────────────────────────
+// ─── Bridge Bid Types ──────────────────────────────────────────────────────────
+
+type BidSuit = "C" | "D" | "H" | "S" | "NT";
+const BID_SUITS: BidSuit[] = ["C", "D", "H", "S", "NT"];
+const BID_SUIT_ORDER: Record<string, number> = { C: 0, D: 1, H: 2, S: 3, NT: 4 };
+
+interface ParsedBid {
+  type: "pass" | "double" | "redouble" | "contract";
+  level?: number;
+  suit?: BidSuit;
+}
+
+function parseBid(bid: string): ParsedBid {
+  if (bid === "pass") return { type: "pass" };
+  if (bid === "X") return { type: "double" };
+  if (bid === "XX") return { type: "redouble" };
+  const level = parseInt(bid[0]);
+  const suit = bid.slice(1) as BidSuit;
+  return { type: "contract", level, suit };
+}
+
+function bidValue(bid: ParsedBid): number {
+  if (bid.type !== "contract" || !bid.level || !bid.suit) return -1;
+  return bid.level * 5 + BID_SUIT_ORDER[bid.suit];
+}
+
+interface BidEntry {
+  playerId: string;
+  bid: string;
+}
+
+interface Contract {
+  level: number;
+  suit: BidSuit;
+  declarer: string;
+  doubled: 0 | 1 | 2;
+}
+
+function isBiddingOver(bids: BidEntry[]): boolean {
+  if (bids.length < 4) return false;
+  if (bids.length === 4 && bids.every((b) => b.bid === "pass")) return true;
+  const last3 = bids.slice(-3);
+  if (last3.every((b) => b.bid === "pass")) {
+    const hasContractBid = bids
+      .slice(0, -3)
+      .some((b) => parseBid(b.bid).type === "contract");
+    return hasContractBid;
+  }
+  return false;
+}
+
+function determineContract(
+  bids: BidEntry[],
+  playerOrder: string[],
+): Contract | null {
+  let lastContractBid: BidEntry | null = null;
+  let doubled: 0 | 1 | 2 = 0;
+
+  for (const b of bids) {
+    const parsed = parseBid(b.bid);
+    if (parsed.type === "contract") {
+      lastContractBid = b;
+      doubled = 0;
+    } else if (parsed.type === "double" && lastContractBid) {
+      doubled = 1;
+    } else if (parsed.type === "redouble" && lastContractBid) {
+      doubled = 2;
+    }
+  }
+
+  if (!lastContractBid) return null;
+
+  const parsed = parseBid(lastContractBid.bid);
+  if (parsed.type !== "contract" || !parsed.level || !parsed.suit) return null;
+
+  const bidderIdx = playerOrder.indexOf(lastContractBid.playerId);
+  const bidderTeam = bidderIdx % 2;
+
+  let declarer = lastContractBid.playerId;
+  for (const b of bids) {
+    const bParsed = parseBid(b.bid);
+    if (
+      bParsed.type === "contract" &&
+      bParsed.suit === parsed.suit &&
+      playerOrder.indexOf(b.playerId) % 2 === bidderTeam
+    ) {
+      declarer = b.playerId;
+      break;
+    }
+  }
+
+  return { level: parsed.level, suit: parsed.suit, declarer, doubled };
+}
+
+// ─── Scoring ───────────────────────────────────────────────────────────────────
+
+function scoreHand(
+  contract: Contract,
+  tricksTaken: number[],
+  playerOrder: string[],
+): [number, number] {
+  const declarerIdx = playerOrder.indexOf(contract.declarer);
+  const declarerTeam = declarerIdx % 2;
+  const declarerTricks = tricksTaken[declarerTeam];
+  const requiredTricks = contract.level + 6;
+  const overtricks = declarerTricks - requiredTricks;
+
+  let declarerScore = 0;
+  let defenderScore = 0;
+
+  if (overtricks >= 0) {
+    const trickScore = scoreTricks(contract, requiredTricks);
+    const overtrickScore = scoreOvertricks(contract, overtricks);
+    const bonus = contractBonus(contract, trickScore);
+    declarerScore = trickScore + overtrickScore + bonus;
+  } else {
+    const undertricks = -overtricks;
+    defenderScore = scoreUndertricks(contract, undertricks);
+  }
+
+  if (declarerTeam === 0) {
+    return [declarerScore, defenderScore];
+  } else {
+    return [defenderScore, declarerScore];
+  }
+}
+
+function isMinorSuit(suit: BidSuit): boolean {
+  return suit === "C" || suit === "D";
+}
+
+function scoreTricks(contract: Contract, tricksNeeded: number): number {
+  const perTrick = isMinorSuit(contract.suit) ? 20 : 30;
+  const NT_bonus = contract.suit === "NT" ? 10 : 0;
+  let base = perTrick * contract.level + NT_bonus;
+  if (contract.doubled === 1) base *= 2;
+  if (contract.doubled === 2) base *= 4;
+  return base;
+}
+
+function scoreOvertricks(contract: Contract, overtricks: number): number {
+  if (contract.doubled === 0) {
+    const perTrick = isMinorSuit(contract.suit) ? 20 : 30;
+    return overtricks * perTrick;
+  }
+  if (contract.doubled === 1) return overtricks * 100;
+  return overtricks * 200;
+}
+
+function contractBonus(contract: Contract, trickScore: number): number {
+  let bonus = 50;
+  if (trickScore >= 100) bonus = 300;
+  if (contract.level >= 6) bonus += 500;
+  if (contract.level === 7) bonus += 750;
+  if (contract.doubled === 1) bonus += 50;
+  if (contract.doubled === 2) bonus += 100;
+  return bonus;
+}
+
+function scoreUndertricks(contract: Contract, undertricks: number): number {
+  if (contract.doubled === 0) return undertricks * 50;
+  if (contract.doubled === 1) {
+    if (undertricks === 1) return 100;
+    if (undertricks === 2) return 300;
+    return 300 + (undertricks - 2) * 300;
+  }
+  if (undertricks === 1) return 200;
+  if (undertricks === 2) return 600;
+  return 600 + (undertricks - 2) * 600;
+}
+
+// ─── Trick Logic ───────────────────────────────────────────────────────────────
+
+interface TrickEntry {
+  cards: Record<string, string>;
+  leader: string;
+  winner?: string;
+}
+
+function trickWinner(
+  trick: Record<string, string>,
+  leader: string,
+  trumpSuit: string | null,
+  playerOrder: string[],
+): string {
+  const leadCard = normalizeCard(trick[leader]);
+  const leadSuit = leadCard.slice(-1);
+
+  let bestPlayer = leader;
+  let bestCard = leadCard;
+
+  for (const playerId of playerOrder) {
+    if (!trick[playerId] || playerId === leader) continue;
+    const card = normalizeCard(trick[playerId]);
+    const suit = card.slice(-1);
+    const rank = card.slice(0, -1);
+    const bestSuit = bestCard.slice(-1);
+    const bestRank = bestCard.slice(0, -1);
+
+    if (trumpSuit && suit === trumpSuit && bestSuit !== trumpSuit) {
+      bestPlayer = playerId;
+      bestCard = card;
+    } else if (trumpSuit && suit === trumpSuit && bestSuit === trumpSuit) {
+      if (rankValue(rank) > rankValue(bestRank)) {
+        bestPlayer = playerId;
+        bestCard = card;
+      }
+    } else if (suit === leadSuit && bestSuit !== trumpSuit) {
+      if (rankValue(rank) > rankValue(bestRank)) {
+        bestPlayer = playerId;
+        bestCard = card;
+      }
+    }
+  }
+
+  return bestPlayer;
+}
+
+function getTrickLeader(
+  tricks: TrickEntry[],
+  playerOrder: string[],
+  declarerIdx: number,
+): string {
+  if (tricks.length === 0) {
+    return playerOrder[(declarerIdx + 1) % 4];
+  }
+  const lastWinner = tricks[tricks.length - 1].winner;
+  if (lastWinner && playerOrder.includes(lastWinner)) return lastWinner;
+  return playerOrder[(declarerIdx + 1) % 4];
+}
+
+// ─── Bot Bidding ───────────────────────────────────────────────────────────────
+
+function getBotBid(
+  hand: string[],
+  bids: BidEntry[],
+  playerId: string,
+  playerOrder: string[],
+): string {
+  const normalizedHand = normalizeHand(hand);
+
+  const hcp = normalizedHand.reduce((sum, card) => {
+    const rank = card.slice(0, -1);
+    if (rank === "A") return sum + 4;
+    if (rank === "K") return sum + 3;
+    if (rank === "Q") return sum + 2;
+    if (rank === "J") return sum + 1;
+    return sum;
+  }, 0);
+
+  const suitLen: Record<string, number> = { S: 0, H: 0, D: 0, C: 0 };
+  normalizedHand.forEach((c) => {
+    suitLen[c.slice(-1)] = (suitLen[c.slice(-1)] || 0) + 1;
+  });
+
+  let currentHighest: ParsedBid | null = null;
+  for (const b of bids) {
+    const p = parseBid(b.bid);
+    if (p.type === "contract") currentHighest = p;
+  }
+
+  if (!currentHighest) {
+    if (hcp >= 15 && hcp <= 17) return "1NT";
+    if (hcp >= 13) {
+      const longest = Object.entries(suitLen).sort((a, b) => b[1] - a[1])[0][0];
+      return "1" + longest;
+    }
+    if (hcp >= 6) {
+      const longestMajor = suitLen["S"] >= suitLen["H"] ? "S" : "H";
+      if (suitLen[longestMajor] >= 4) return "1" + longestMajor;
+      return "1NT";
+    }
+    return "pass";
+  }
+
+  const curLevel = currentHighest.level!;
+  const curSuit = currentHighest.suit!;
+
+  if (hcp < 8) return "pass";
+
+  if (hcp >= 13) {
+    const bestSuit = suitLen["S"] >= 5
+      ? "S"
+      : suitLen["H"] >= 5
+      ? "H"
+      : "NT";
+    const gameLevel = bestSuit === "NT" ? 3 : 4;
+    const newBid: ParsedBid = { type: "contract", level: gameLevel, suit: bestSuit as BidSuit };
+    if (bidValue(newBid) > bidValue(currentHighest)) return `${gameLevel}${bestSuit}`;
+  }
+
+  return "pass";
+}
+
+// ─── Bot Card Play ─────────────────────────────────────────────────────────────
+
+function getBotCard(
+  hand: string[],
+  currentTrick: Record<string, string>,
+  leader: string,
+  trumpSuit: string | null,
+  playerId: string,
+): string {
+  const normalizedHand = normalizeHand(hand);
+  const normalizedTrick: Record<string, string> = {};
+  for (const [pid, c] of Object.entries(currentTrick)) {
+    normalizedTrick[pid] = normalizeCard(c);
+  }
+
+  const leadCard = normalizedTrick[leader];
+
+  if (!leadCard || playerId === leader) {
+    const suitLen: Record<string, number> = {};
+    normalizedHand.forEach((c) => {
+      suitLen[c.slice(-1)] = (suitLen[c.slice(-1)] || 0) + 1;
+    });
+    const longestSuit = Object.entries(suitLen).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const suitCards = normalizedHand.filter((c) => c.slice(-1) === longestSuit);
+    return suitCards.sort((a, b) => rankValue(b.slice(0, -1)) - rankValue(a.slice(0, -1)))[0];
+  }
+
+  const leadSuit = leadCard.slice(-1);
+  const followCards = normalizedHand.filter((c) => c.slice(-1) === leadSuit);
+
+  if (followCards.length > 0) {
+    return followCards.sort((a, b) => rankValue(a.slice(0, -1)) - rankValue(b.slice(0, -1)))[0];
+  }
+
+  if (trumpSuit) {
+    const trumpCards = normalizedHand.filter((c) => c.slice(-1) === trumpSuit);
+    if (trumpCards.length > 0) {
+      return trumpCards.sort((a, b) => rankValue(a.slice(0, -1)) - rankValue(b.slice(0, -1)))[0];
+    }
+  }
+
+  return normalizedHand.sort((a, b) => rankValue(a.slice(0, -1)) - rankValue(b.slice(0, -1)))[0];
+}
+
+// ─── Document interfaces ───────────────────────────────────────────────────────
 
 interface GameDoc {
   _id: Id<"games">;
   _creationTime: number;
   roomId: Id<"rooms">;
   deck: string[];
-  holeCards: string;
-  communityCards: string[];
-  pot: number;
-  sidePots: string;
-  currentBet: number;
-  minRaise: number;
-  bigBlind: number;
-  phase: "preflop" | "flop" | "turn" | "river" | "showdown";
-  dealerIndex: number;
+  hands: string;
+  phase: "bidding" | "playing" | "finished";
+  bids: string;
+  contract?: string;
+  currentBidderIndex: number;
+  tricks: string;
+  currentTrick: string;
+  tricksTaken: number[];
   currentPlayerIndex: number;
+  dummyId?: string;
+  dealerIndex: number;
   playerOrder: string[];
-  roundBets: string;
-  playerStates: string;
   lastAction?: string;
-  lastRaiserId?: string;
-  winnerId?: string;
-  winnerIds?: string[];
-  winningHand?: string;
   status: "active" | "finished";
   handNumber: number;
   createdAt: number;
+  winnerTeam?: number;
+  scores: number[];
+  handScore?: string;
 }
 
 interface RoomDoc {
   _id: Id<"rooms">;
-  _creationTime: number;
   name: string;
   hostId: string;
   hostName: string;
   status: "waiting" | "playing" | "finished";
   maxPlayers: number;
   playerIds: string[];
-  bigBlind: number;
-  startingChips: number;
+  targetScore: number;
   createdAt: number;
 }
 
 interface PlayerDoc {
   _id: Id<"players">;
-  _creationTime: number;
   roomId: Id<"rooms">;
   userId: string;
   name: string;
@@ -103,189 +461,20 @@ interface PlayerDoc {
   isBot: boolean;
   isReady: boolean;
   isConnected: boolean;
-  chips: number;
+  teamIndex: number;
   seatIndex: number;
 }
 
-interface ChipLedgerDoc {
-  _id: Id<"chipLedger">;
-  _creationTime: number;
+interface ScoreLedgerDoc {
+  _id: Id<"scoreLedger">;
   roomId: Id<"rooms">;
-  userId: string;
-  chips: number;
+  teamIndex: number;
+  score: number;
   handsPlayed: number;
   handsWon: number;
 }
 
-// ─── Hand Evaluation ──────────────────────────────────────────────────────────
-
-export type HandRank =
-  | "Royal Flush"
-  | "Straight Flush"
-  | "Four of a Kind"
-  | "Full House"
-  | "Flush"
-  | "Straight"
-  | "Three of a Kind"
-  | "Two Pair"
-  | "Pair"
-  | "High Card";
-
-export interface HandResult {
-  rank: HandRank;
-  value: number;
-  bestCards: string[];
-  description: string;
-}
-
-function score5(cards: string[]): HandResult {
-  const parsed = cards.map(parseCard);
-  const rankVals = parsed.map((c) => rankValue(c.rank)).sort((a, b) => b - a);
-  const suits = parsed.map((c) => c.suit);
-  const flush = suits.every((s) => s === suits[0]);
-  const unique = [...new Set(rankVals)].sort((a, b) => b - a);
-  const isStraight = unique.length === 5 && unique[0] - unique[4] === 4;
-  const isWheelStraight =
-    JSON.stringify(unique) === JSON.stringify([12, 3, 2, 1, 0]);
-  const counts: Record<number, number> = {};
-  rankVals.forEach((r) => {
-    counts[r] = (counts[r] || 0) + 1;
-  });
-  const groups = Object.entries(counts)
-    .map(([r, c]) => ({ r: +r, c: c as number }))
-    .sort((a, b) => b.c - a.c || b.r - a.r);
-
-  let value = 0;
-  let rank: HandRank = "High Card";
-
-  if (flush && (isStraight || isWheelStraight)) {
-    const topRank = isWheelStraight ? 3 : unique[0];
-    value =
-      topRank === 12 && !isWheelStraight ? 9_000_000 : 8_000_000 + topRank;
-    rank =
-      topRank === 12 && !isWheelStraight ? "Royal Flush" : "Straight Flush";
-  } else if (groups[0].c === 4) {
-    value = 7_000_000 + groups[0].r * 100 + groups[1].r;
-    rank = "Four of a Kind";
-  } else if (groups[0].c === 3 && groups[1].c === 2) {
-    value = 6_000_000 + groups[0].r * 100 + groups[1].r;
-    rank = "Full House";
-  } else if (flush) {
-    value =
-      5_000_000 +
-      rankVals[0] * 10000 +
-      rankVals[1] * 1000 +
-      rankVals[2] * 100 +
-      rankVals[3] * 10 +
-      rankVals[4];
-    rank = "Flush";
-  } else if (isStraight || isWheelStraight) {
-    value = 4_000_000 + (isWheelStraight ? 3 : unique[0]);
-    rank = "Straight";
-  } else if (groups[0].c === 3) {
-    value = 3_000_000 + groups[0].r * 10000 + groups[1].r * 100 + groups[2].r;
-    rank = "Three of a Kind";
-  } else if (groups[0].c === 2 && groups[1].c === 2) {
-    const high = Math.max(groups[0].r, groups[1].r),
-      low = Math.min(groups[0].r, groups[1].r);
-    value = 2_000_000 + high * 1000 + low * 10 + groups[2].r;
-    rank = "Two Pair";
-  } else if (groups[0].c === 2) {
-    value =
-      1_000_000 +
-      groups[0].r * 10000 +
-      groups[1].r * 1000 +
-      groups[2].r * 100 +
-      groups[3].r;
-    rank = "Pair";
-  } else {
-    value =
-      rankVals[0] * 10000 +
-      rankVals[1] * 1000 +
-      rankVals[2] * 100 +
-      rankVals[3] * 10 +
-      rankVals[4];
-    rank = "High Card";
-  }
-  return { rank, value, bestCards: cards, description: rank };
-}
-
-export function evaluateHand(cards: string[]): HandResult {
-  if (cards.length <= 5) return score5(cards);
-  let best: HandResult | null = null;
-  for (let i = 0; i < cards.length; i++)
-    for (let j = i + 1; j < cards.length; j++) {
-      const five = cards.filter((_, k) => k !== i && k !== j);
-      const result = score5(five);
-      if (!best || result.value > best.value) best = result;
-    }
-  return best!;
-}
-
-// ─── Betting helpers ──────────────────────────────────────────────────────────
-
-/**
- * Determines whether the current betting round is over.
- *
- * The tricky case is the BB's option on preflop: if nobody has raised,
- * the BB posted the big blind but hasn't had a chance to raise yet.
- * We track this via lastRaiserId — if it equals the BB's userId and nobody
- * has re-raised, the BB still has the option to raise even though their
- * bet matches currentBet. The round ends only after the BB acts.
- *
- * Logic:
- *   - All active (non-folded, non-allIn) players must have matched currentBet.
- *   - The last raiser must NOT be the next player to act (everyone has acted
- *     since the last raise). We approximate this by checking that the actor
- *     who just acted is NOT the lastRaiserId — meaning the action has come
- *     back around to them without a re-raise.
- */
-function isBettingComplete(
-  playerOrder: string[],
-  playerStates: Record<string, string>,
-  roundBets: Record<string, number>,
-  currentBet: number,
-  lastRaiserId: string | undefined,
-  actorId: string,
-  action: string,
-): boolean {
-  // Raises/all-ins always reopen action — never complete immediately
-  if (action === "raise" || action === "allIn") return false;
-
-  const active = playerOrder.filter((id) => playerStates[id] === "active");
-  if (active.length === 0) return true;
-
-  // All active players must have matched the current bet
-  const allMatched = active.every((id) => (roundBets[id] ?? 0) >= currentBet);
-  if (!allMatched) return false;
-
-  // BB option: if the last raiser is the BB and the actor is also the BB
-  // (i.e., action returned to BB without a re-raise), BB just exercised
-  // their option — betting IS complete after BB checks or calls.
-  // In all other cases, if every active player is matched, we're done.
-  return true;
-}
-
-function getNextPlayerIndex(
-  playerOrder: string[],
-  currentIndex: number,
-  playerStates: Record<string, string>,
-): number {
-  const n = playerOrder.length;
-  let next = (currentIndex + 1) % n;
-  let tries = 0;
-  while (
-    (playerStates[playerOrder[next]] === "folded" ||
-      playerStates[playerOrder[next]] === "allIn") &&
-    tries < n
-  ) {
-    next = (next + 1) % n;
-    tries++;
-  }
-  return next;
-}
-
-// ─── Typed helpers ────────────────────────────────────────────────────────────
+// ─── Helpers ───────────────────────────────────────────────────────────────────
 
 async function getLatestGame(
   ctx: MutationCtx | QueryCtx,
@@ -301,53 +490,19 @@ async function getLatestGame(
 
 async function getLedger(
   ctx: MutationCtx,
-  userId: string,
   roomId: Id<"rooms">,
-): Promise<ChipLedgerDoc | null> {
+  teamIndex: number,
+): Promise<ScoreLedgerDoc | null> {
   const doc = await ctx.db
-    .query("chipLedger")
-    .withIndex("by_user_room", (q) =>
-      q.eq("userId", userId).eq("roomId", roomId),
+    .query("scoreLedger")
+    .withIndex("by_room_team", (q) =>
+      q.eq("roomId", roomId).eq("teamIndex", teamIndex),
     )
     .first();
-  return doc as ChipLedgerDoc | null;
+  return doc as ScoreLedgerDoc | null;
 }
 
-async function awardPot(
-  ctx: MutationCtx,
-  roomId: Id<"rooms">,
-  game: GameDoc,
-  winnerId: string,
-  pot: number,
-  playerStates: Record<string, string>,
-  roundBets: Record<string, number>,
-  lastAction: string,
-): Promise<void> {
-  const winnerLedger = await getLedger(ctx, winnerId, roomId);
-  if (winnerLedger) {
-    await ctx.db.patch(winnerLedger._id, {
-      chips: winnerLedger.chips + pot,
-      handsWon: winnerLedger.handsWon + 1,
-      handsPlayed: winnerLedger.handsPlayed + 1,
-    });
-  }
-  for (const id of game.playerOrder.filter((pid) => pid !== winnerId)) {
-    const l = await getLedger(ctx, id, roomId);
-    if (l) await ctx.db.patch(l._id, { handsPlayed: l.handsPlayed + 1 });
-  }
-  await ctx.db.patch(game._id, {
-    pot,
-    roundBets: JSON.stringify(roundBets),
-    playerStates: JSON.stringify(playerStates),
-    lastAction,
-    winnerId,
-    winnerIds: [winnerId],
-    winningHand: "Last player standing",
-    status: "finished",
-  });
-}
-
-// ─── Deal Hand ────────────────────────────────────────────────────────────────
+// ─── Deal Hand ─────────────────────────────────────────────────────────────────
 
 async function dealHand(
   ctx: MutationCtx,
@@ -357,78 +512,49 @@ async function dealHand(
   playerOrder: string[],
   dealerIndex: number,
   handNumber: number,
+  scores: number[],
 ): Promise<Id<"games">> {
-  const bb = room.bigBlind;
-  const sb = Math.floor(bb / 2);
-  const n = players.length;
   const deck = createDeck();
+  const hands: Record<string, string[]> = {};
 
-  const holeCards: Record<string, string[]> = {};
-  for (const p of players) holeCards[p.userId] = [deck.pop()!, deck.pop()!];
+  const sorted = [...players].sort(
+    (a, b) => playerOrder.indexOf(a.userId) - playerOrder.indexOf(b.userId),
+  );
+  for (let i = 0; i < 13; i++) {
+    for (const p of sorted) {
+      if (!hands[p.userId]) hands[p.userId] = [];
+      hands[p.userId].push(deck.pop()!);
+    }
+  }
 
-  const roundBets: Record<string, number> = {};
-  const playerStates: Record<string, string> = {};
-  players.forEach((p) => {
-    roundBets[p.userId] = 0;
-    playerStates[p.userId] = "active";
-  });
+  const normalizedHands = normalizeHands(hands);
 
-  const sbIdx = (dealerIndex + 1) % n;
-  const bbIdx = (dealerIndex + 2) % n;
-  const sbPlayer = players[sbIdx];
-  const bbPlayer = players[bbIdx];
-
-  const sbLedger = await getLedger(ctx, sbPlayer.userId, roomId);
-  const bbLedger = await getLedger(ctx, bbPlayer.userId, roomId);
-
-  const sbAmt = Math.min(sb, sbLedger?.chips ?? sb);
-  const bbAmt = Math.min(bb, bbLedger?.chips ?? bb);
-
-  if (sbLedger)
-    await ctx.db.patch(sbLedger._id, { chips: sbLedger.chips - sbAmt });
-  if (bbLedger)
-    await ctx.db.patch(bbLedger._id, { chips: bbLedger.chips - bbAmt });
-
-  roundBets[sbPlayer.userId] = sbAmt;
-  roundBets[bbPlayer.userId] = bbAmt;
-  if ((sbLedger?.chips ?? 0) - sbAmt === 0)
-    playerStates[sbPlayer.userId] = "allIn";
-  if ((bbLedger?.chips ?? 0) - bbAmt === 0)
-    playerStates[bbPlayer.userId] = "allIn";
-
-  const pot = sbAmt + bbAmt;
-  // Heads-up (n=2): dealer/SB acts first pre-flop as UTG
-  const utgIdx = n === 2 ? dealerIndex : (bbIdx + 1) % n;
+  const firstBidderIndex = (dealerIndex + 1) % 4;
 
   const gameId = await ctx.db.insert("games", {
     roomId,
     deck,
-    holeCards: JSON.stringify(holeCards),
-    communityCards: [],
-    pot,
-    sidePots: "[]",
-    currentBet: bbAmt,
-    minRaise: bb,
-    bigBlind: bb,
-    phase: "preflop",
+    hands: JSON.stringify(normalizedHands),
+    phase: "bidding",
+    bids: "[]",
+    currentBidderIndex: firstBidderIndex,
+    tricks: "[]",
+    currentTrick: "{}",
+    tricksTaken: [0, 0],
+    currentPlayerIndex: firstBidderIndex,
     dealerIndex,
-    currentPlayerIndex: utgIdx,
     playerOrder,
-    roundBets: JSON.stringify(roundBets),
-    playerStates: JSON.stringify(playerStates),
-    lastAction: `Hand #${handNumber} — blinds posted (SB: ${sbAmt}, BB: ${bbAmt})`,
-    // lastRaiserId is the BB — this is what gives BB their option preflop.
-    // Betting is not complete until action returns to the BB without a re-raise.
-    lastRaiserId: bbPlayer.userId,
+    lastAction: `Hand #${handNumber} — bidding begins. Dealer: ${sorted[dealerIndex]?.name ?? "Unknown"}`,
     status: "active",
     handNumber,
     createdAt: Date.now(),
+    scores,
   });
 
   return gameId;
 }
 
-// ─── Queries ──────────────────────────────────────────────────────────────────
+// ─── Queries ───────────────────────────────────────────────────────────────────
 
 export const getGame = query({
   args: { roomId: v.id("rooms") },
@@ -441,7 +567,7 @@ export const getGame = query({
   },
 });
 
-export const getPlayerHoleCards = query({
+export const getPlayerHand = query({
   args: { roomId: v.id("rooms"), userId: v.string() },
   handler: async (ctx, { roomId, userId }) => {
     const game = await ctx.db
@@ -450,16 +576,16 @@ export const getPlayerHoleCards = query({
       .order("desc")
       .first();
     if (!game) return null;
-    const holeCards = JSON.parse(game.holeCards) as Record<string, string[]>;
-    return holeCards[userId] ?? null;
+    const hands = JSON.parse(game.hands) as Record<string, string[]>;
+    return normalizeHand(hands[userId] ?? []);
   },
 });
 
-export const getChipLedger = query({
+export const getScoreLedger = query({
   args: { roomId: v.id("rooms") },
   handler: async (ctx, { roomId }) => {
     return await ctx.db
-      .query("chipLedger")
+      .query("scoreLedger")
       .withIndex("by_room", (q) => q.eq("roomId", roomId))
       .collect();
   },
@@ -487,7 +613,7 @@ export const getFinishedGamesForUser = query({
   },
 });
 
-// ─── Start Game ───────────────────────────────────────────────────────────────
+// ─── Start Game ────────────────────────────────────────────────────────────────
 
 export const startGame = mutation({
   args: { roomId: v.id("rooms"), requesterId: v.string() },
@@ -495,7 +621,7 @@ export const startGame = mutation({
     const room = (await ctx.db.get(roomId)) as RoomDoc | null;
     if (!room) throw new Error("Room not found");
     if (room.hostId !== requesterId) throw new Error("Only host can start");
-    if (room.playerIds.length < 2) throw new Error("Need at least 2 players");
+    if (room.playerIds.length !== 4) throw new Error("Bridge requires exactly 4 players");
 
     const players = (await ctx.db
       .query("players")
@@ -505,582 +631,544 @@ export const startGame = mutation({
     const sorted = players.sort((a, b) => a.seatIndex - b.seatIndex);
     const playerOrder = sorted.map((p) => p.userId);
 
-    for (const p of sorted) {
-      const existing = await getLedger(ctx, p.userId, roomId);
+    for (const teamIndex of [0, 1]) {
+      const existing = await getLedger(ctx, roomId, teamIndex);
       if (!existing) {
-        await ctx.db.insert("chipLedger", {
+        await ctx.db.insert("scoreLedger", {
           roomId,
-          userId: p.userId,
-          chips: p.chips,
+          teamIndex,
+          score: 0,
           handsPlayed: 0,
           handsWon: 0,
         });
       }
     }
 
-    const gameId = await dealHand(ctx, roomId, room, sorted, playerOrder, 0, 1);
+    await dealHand(ctx, roomId, room, sorted, playerOrder, 0, 1, [0, 0]);
     await ctx.db.patch(roomId, { status: "playing" });
 
     const newGame = await getLatestGame(ctx, roomId);
     if (newGame) {
-      const firstActorId = newGame.playerOrder[newGame.currentPlayerIndex];
-      if (firstActorId.startsWith("bot_")) {
-        await ctx.scheduler.runAfter(1200, internal.game.botTurn, { roomId });
+      const firstActor = newGame.playerOrder[newGame.currentBidderIndex];
+      if (firstActor.startsWith("bot_")) {
+        await ctx.scheduler.runAfter(1200, internal.game.botBid, { roomId });
       }
     }
   },
 });
 
-// ─── Bot Turn ─────────────────────────────────────────────────────────────────
+// ─── Place Bid ─────────────────────────────────────────────────────────────────
 
-export const botTurn = internalMutation({
-  args: { roomId: v.id("rooms") },
-  handler: async (ctx, { roomId }) => {
-    const game = await getLatestGame(ctx, roomId);
-    if (!game || game.status !== "active") return;
-
-    const botId = game.playerOrder[game.currentPlayerIndex];
-    if (!botId.startsWith("bot_")) return;
-
-    const roundBets = JSON.parse(game.roundBets) as Record<string, number>;
-    const playerStates = JSON.parse(game.playerStates) as Record<
-      string,
-      string
-    >;
-    const holeCards = JSON.parse(game.holeCards) as Record<string, string[]>;
-
-    const botLedger = await getLedger(ctx, botId, roomId);
-    if (!botLedger) return;
-
-    const chips = botLedger.chips;
-    const myBet = roundBets[botId] ?? 0;
-    const callAmt = Math.min(game.currentBet - myBet, chips);
-
-    // ── Hand strength ──────────────────────────────────────────────────────────
-    //
-    // Preflop: score using a proper Chen-inspired formula rather than raw rank
-    // sum. Key fixes vs the old approach:
-    //   1. Suited hands get a bonus (increases equity ~3-4%)
-    //   2. Connected hands get a bonus (straight potential)
-    //   3. Normalization uses the real achievable max (AA suited = ~1.0)
-    //
-    // Postflop: use actual hand evaluation value, unchanged.
-    const botHole = holeCards[botId] ?? [];
-    const allKnown = [...botHole, ...game.communityCards];
-    let normalizedStrength = 0;
-
-    if (allKnown.length >= 5) {
-      normalizedStrength = evaluateHand(allKnown).value / 9_000_000;
-    } else if (botHole.length === 2) {
-      const c1 = parseCard(botHole[0]);
-      const c2 = parseCard(botHole[1]);
-      const r1 = rankValue(c1.rank); // 0–12
-      const r2 = rankValue(c2.rank);
-      const high = Math.max(r1, r2);
-      const low = Math.min(r1, r2);
-      const isPair = r1 === r2;
-      const isSuited = c1.suit === c2.suit;
-      const gap = high - low; // 0 = connected, 1 = one-gapper, etc.
-
-      let score = 0;
-      if (isPair) {
-        // Pair of 2s (0) → 13, Pair of As (12) → 25
-        score = 13 + high;
-      } else {
-        // High-card base: scale top card 0–12 to 0–10
-        score = (high / 12) * 10;
-        // Kicker contribution (smaller)
-        score += (low / 12) * 3;
-        // Suited bonus
-        if (isSuited) score += 2;
-        // Connector bonus: max at gap=1 (connected), falls off with gap
-        if (gap <= 4) score += Math.max(0, 3 - gap * 0.8);
-      }
-
-      // Max possible score: pair of Aces = 25; suited connector Ks = ~17.5
-      // Real max is ~25, normalize against that
-      normalizedStrength = Math.min(score / 25, 1);
-    }
-
-    const rand = Math.random();
-    let action: "fold" | "check" | "call" | "raise" | "allIn" = "call";
-    let raiseToAmount: number | undefined;
-
-    if (callAmt === 0) {
-      // Free to check — bet with strong hands, check/fold otherwise
-      if (normalizedStrength > 0.65 && rand < 0.55) {
-        const betSize = Math.min(
-          Math.floor(game.bigBlind * (2 + rand * 3)),
-          chips,
-        );
-        if (betSize > 0 && myBet + betSize > game.currentBet) {
-          action = "raise";
-          raiseToAmount = myBet + betSize;
-        } else {
-          action = "check";
-        }
-      } else {
-        action = "check";
-      }
-    } else {
-      const potOdds = callAmt / (game.pot + callAmt);
-      if (normalizedStrength < 0.2 && rand < 0.7) {
-        action = "fold";
-      } else if (
-        normalizedStrength > 0.8 &&
-        rand < 0.4 &&
-        chips > callAmt * 2
-      ) {
-        const raiseSize = Math.min(
-          myBet + game.currentBet + Math.floor(game.pot * 0.75),
-          myBet + chips,
-        );
-        action = "raise";
-        raiseToAmount = raiseSize;
-      } else if (normalizedStrength > potOdds * 1.5) {
-        action = chips <= callAmt ? "allIn" : "call";
-      } else {
-        action = rand < 0.35 ? "fold" : "call";
-      }
-    }
-
-    // ── Execute ────────────────────────────────────────────────────────────────
-    let newPot = game.pot;
-    let newCurrentBet = game.currentBet;
-    let newMinRaise = game.minRaise;
-    let lastRaiserId = game.lastRaiserId;
-    let lastAction = "";
-
-    if (action === "fold") {
-      playerStates[botId] = "folded";
-      lastAction = "🤖 Bot folds";
-    } else if (action === "check") {
-      lastAction = "🤖 Bot checks";
-    } else if (action === "call") {
-      const actualCall = Math.min(callAmt, chips);
-      roundBets[botId] = myBet + actualCall;
-      await ctx.db.patch(botLedger._id, { chips: chips - actualCall });
-      newPot += actualCall;
-      if (chips - actualCall === 0) playerStates[botId] = "allIn";
-      lastAction = `🤖 Bot calls ${actualCall}`;
-    } else if (action === "raise" && raiseToAmount !== undefined) {
-      const extra = Math.min(raiseToAmount - myBet, chips);
-      roundBets[botId] = myBet + extra;
-      await ctx.db.patch(botLedger._id, { chips: chips - extra });
-      newPot += extra;
-      newMinRaise = Math.max(game.minRaise, raiseToAmount - newCurrentBet);
-      newCurrentBet = raiseToAmount;
-      lastRaiserId = botId;
-      if (chips - extra === 0) playerStates[botId] = "allIn";
-      lastAction = `🤖 Bot raises to ${raiseToAmount}`;
-    } else if (action === "allIn") {
-      roundBets[botId] = myBet + chips;
-      await ctx.db.patch(botLedger._id, { chips: 0 });
-      newPot += chips;
-      playerStates[botId] = "allIn";
-      if (myBet + chips > newCurrentBet) {
-        newMinRaise = Math.max(game.minRaise, myBet + chips - newCurrentBet);
-        newCurrentBet = myBet + chips;
-        lastRaiserId = botId;
-      }
-      lastAction = "🤖 Bot goes ALL IN!";
-    }
-
-    // ── One player left? ───────────────────────────────────────────────────────
-    const notFolded = game.playerOrder.filter(
-      (id) => playerStates[id] !== "folded",
-    );
-    if (notFolded.length === 1) {
-      await awardPot(
-        ctx,
-        roomId,
-        game,
-        notFolded[0],
-        newPot,
-        playerStates,
-        roundBets,
-        `${notFolded[0]} wins ${newPot} — everyone else folded`,
-      );
-      return;
-    }
-
-    // ── Betting complete? ──────────────────────────────────────────────────────
-    const bettingDone = isBettingComplete(
-      game.playerOrder,
-      playerStates,
-      roundBets,
-      newCurrentBet,
-      lastRaiserId,
-      botId,
-      action,
-    );
-
-    if (bettingDone) {
-      await ctx.db.patch(game._id, {
-        pot: newPot,
-        currentBet: newCurrentBet,
-        minRaise: newMinRaise,
-        roundBets: JSON.stringify(roundBets),
-        playerStates: JSON.stringify(playerStates),
-        lastRaiserId,
-        lastAction,
-      });
-      await ctx.scheduler.runAfter(600, internal.game.advancePhase, { roomId });
-      return;
-    }
-
-    // ── Next player ────────────────────────────────────────────────────────────
-    const nextIdx = getNextPlayerIndex(
-      game.playerOrder,
-      game.currentPlayerIndex,
-      playerStates,
-    );
-    await ctx.db.patch(game._id, {
-      pot: newPot,
-      currentBet: newCurrentBet,
-      minRaise: newMinRaise,
-      currentPlayerIndex: nextIdx,
-      roundBets: JSON.stringify(roundBets),
-      playerStates: JSON.stringify(playerStates),
-      lastRaiserId,
-      lastAction,
-    });
-
-    if (game.playerOrder[nextIdx].startsWith("bot_")) {
-      await ctx.scheduler.runAfter(1000, internal.game.botTurn, { roomId });
-    }
-  },
-});
-
-// ─── Player Action ────────────────────────────────────────────────────────────
-
-export const playerAction = mutation({
+export const placeBid = mutation({
   args: {
     roomId: v.id("rooms"),
     userId: v.string(),
-    action: v.union(
-      v.literal("fold"),
-      v.literal("check"),
-      v.literal("call"),
-      v.literal("raise"),
-      v.literal("allIn"),
-    ),
-    raiseAmount: v.optional(v.number()),
+    bid: v.string(),
   },
-  handler: async (ctx, { roomId, userId, action, raiseAmount }) => {
+  handler: async (ctx, { roomId, userId, bid }) => {
     const game = await getLatestGame(ctx, roomId);
     if (!game || game.status !== "active") throw new Error("No active game");
+    if (game.phase !== "bidding") throw new Error("Not in bidding phase");
+
+    const currentBidderId = game.playerOrder[game.currentBidderIndex];
+    if (currentBidderId !== userId) throw new Error("Not your turn to bid");
+
+    const bids = JSON.parse(game.bids) as BidEntry[];
+
+    const parsed = parseBid(bid);
+    if (parsed.type === "contract") {
+      let currentHighest: ParsedBid | null = null;
+      for (const b of bids) {
+        const p = parseBid(b.bid);
+        if (p.type === "contract") currentHighest = p;
+      }
+      if (currentHighest && bidValue(parsed) <= bidValue(currentHighest)) {
+        throw new Error("Bid must be higher than the current bid");
+      }
+    }
+
+    bids.push({ playerId: userId, bid });
+    const nextBidderIndex = (game.currentBidderIndex + 1) % 4;
+
+    if (isBiddingOver(bids)) {
+      const contract = determineContract(bids, game.playerOrder);
+
+      if (!contract) {
+        await ctx.db.patch(game._id, {
+          bids: JSON.stringify(bids),
+          phase: "finished",
+          status: "finished",
+          lastAction: "All four players passed — hand redealt.",
+        });
+        await ctx.scheduler.runAfter(2000, internal.game.nextHandAuto, { roomId });
+        return;
+      }
+
+      const declarerIdx = game.playerOrder.indexOf(contract.declarer);
+      const dummyIdx = (declarerIdx + 2) % 4;
+      const dummyId = game.playerOrder[dummyIdx];
+      const leaderIdx = (declarerIdx + 1) % 4;
+
+      await ctx.db.patch(game._id, {
+        bids: JSON.stringify(bids),
+        contract: JSON.stringify(contract),
+        phase: "playing",
+        currentPlayerIndex: leaderIdx,
+        dummyId,
+        lastAction: `Contract: ${contract.level}${contract.suit}${contract.doubled === 1 ? "X" : contract.doubled === 2 ? "XX" : ""} by ${userId} — opening lead by ${game.playerOrder[leaderIdx]}`,
+      });
+
+      const leaderPlayerId = game.playerOrder[leaderIdx];
+      if (leaderPlayerId.startsWith("bot_")) {
+        await ctx.scheduler.runAfter(1200, internal.game.botPlay, { roomId });
+      }
+      return;
+    }
+
+    await ctx.db.patch(game._id, {
+      bids: JSON.stringify(bids),
+      currentBidderIndex: nextBidderIndex,
+      lastAction: `${userId} bids ${bid}`,
+    });
+
+    const nextBidder = game.playerOrder[nextBidderIndex];
+    if (nextBidder.startsWith("bot_")) {
+      await ctx.scheduler.runAfter(1000, internal.game.botBid, { roomId });
+    }
+  },
+});
+
+// ─── Play Card ──────────────────────────────────────────────────────────────────
+
+export const playCard = mutation({
+  args: {
+    roomId: v.id("rooms"),
+    userId: v.string(),
+    card: v.string(),
+  },
+  handler: async (ctx, { roomId, userId, card }) => {
+    const game = await getLatestGame(ctx, roomId);
+    if (!game || game.status !== "active") throw new Error("No active game");
+    if (game.phase !== "playing") throw new Error("Not in playing phase");
+
+    const normalizedCard = normalizeCard(card);
 
     const currentPlayerId = game.playerOrder[game.currentPlayerIndex];
-    if (currentPlayerId !== userId) throw new Error("Not your turn");
+    const contract = JSON.parse(game.contract!) as Contract;
+    const dummyId = game.dummyId!;
+    const declarerIdx = game.playerOrder.indexOf(contract.declarer);
+    const declarerId = contract.declarer;
 
-    const roundBets = JSON.parse(game.roundBets) as Record<string, number>;
-    const playerStates = JSON.parse(game.playerStates) as Record<
-      string,
-      string
-    >;
-    const playerLedger = await getLedger(ctx, userId, roomId);
-    if (!playerLedger) throw new Error("Player not found");
+    // ── Auth: declarer may act for dummy ──────────────────────────────────────
+    const isDummyTurn = currentPlayerId === dummyId;
+    const actualActor = isDummyTurn ? declarerId : currentPlayerId;
+    if (actualActor !== userId) throw new Error("Not your turn");
 
-    const chips = playerLedger.chips;
-    const myBet = roundBets[userId] ?? 0;
-    const callAmt = Math.min(game.currentBet - myBet, chips);
-    let newPot = game.pot;
-    let newCurrentBet = game.currentBet;
-    let newMinRaise = game.minRaise;
-    let lastRaiserId = game.lastRaiserId;
-    let lastAction = "";
+    const hands = JSON.parse(game.hands) as Record<string, string[]>;
 
-    switch (action) {
-      case "fold":
-        playerStates[userId] = "folded";
-        lastAction = `${userId} folds`;
-        break;
+    // ── FIX: resolve whose hand to look up ───────────────────────────────────
+    // When it is dummy's turn, currentPlayerId === dummyId and the card must
+    // come from dummy's hand. However the frontend may (due to a UI bug) send
+    // a card from the declarer's own hand instead. We resolve this by:
+    //   1. Always try currentPlayerId (dummy) first — the correct path.
+    //   2. If the card is not found there but IS found in the declarer's hand,
+    //      treat it as a mistake in which hand was displayed and reject with a
+    //      clear message rather than a confusing "Card not in hand" for dummy.
+    // Either way only dummy's hand is mutated; we never consume a declarer card
+    // on dummy's turn.
+    const resolvedPlayerId = currentPlayerId; // always play from the seat whose turn it is
+    const playerHand = hands[resolvedPlayerId] ?? [];
 
-      case "check":
-        if (callAmt > 0) throw new Error("Cannot check — must call or fold");
-        lastAction = `${userId} checks`;
-        break;
+    if (!playerHand.length) throw new Error("No hand found for current player");
 
-      case "call": {
-        roundBets[userId] = myBet + callAmt;
-        await ctx.db.patch(playerLedger._id, { chips: chips - callAmt });
-        newPot += callAmt;
-        if (chips - callAmt === 0) playerStates[userId] = "allIn";
-        lastAction = `${userId} calls ${callAmt}`;
-        break;
-      }
+    const normalizedPlayerHand = normalizeHand(playerHand);
 
-      case "raise": {
-        const raiseTo = raiseAmount ?? game.currentBet + game.minRaise;
+    // ── Idempotency / stale-click guard ──────────────────────────────────────
+    const currentTrick = JSON.parse(game.currentTrick) as Record<string, string>;
+    if (currentTrick[resolvedPlayerId] === normalizedCard) {
+      console.log("Idempotent call ignored for card:", normalizedCard);
+      return;
+    }
 
-        // Validate: must be at least minRaise above currentBet, OR an all-in
-        const minLegal = game.currentBet + game.minRaise;
-        const isAllIn = raiseTo >= myBet + chips;
-        if (!isAllIn && raiseTo < minLegal) {
+    // ── Card-in-hand check with clear dummy diagnostics ───────────────────────
+    if (!normalizedPlayerHand.includes(normalizedCard)) {
+      // Extra diagnostic: did the declarer accidentally send one of their own cards?
+      if (isDummyTurn) {
+        const declarerHand = normalizeHand(hands[declarerId] ?? []);
+        if (declarerHand.includes(normalizedCard)) {
+          // The UI sent a card from the declarer's hand on dummy's turn.
+          // This is the frontend "displayHand" bug. Reject with a helpful message.
+          console.error(
+            `[playCard] Declarer sent their own card on dummy's turn.`,
+            `Card: '${normalizedCard}'`,
+            `Dummy hand:`, normalizedPlayerHand,
+            `Declarer hand:`, declarerHand,
+          );
           throw new Error(
-            `Raise must be at least ${minLegal} (current ${game.currentBet} + min raise ${game.minRaise})`,
+            "That card belongs to declarer, not dummy. Please click a card from dummy's hand.",
           );
         }
-
-        const extra = Math.min(raiseTo - myBet, chips);
-        roundBets[userId] = myBet + extra;
-        await ctx.db.patch(playerLedger._id, { chips: chips - extra });
-        newPot += extra;
-        newMinRaise = Math.max(game.minRaise, raiseTo - newCurrentBet);
-        newCurrentBet = Math.max(newCurrentBet, raiseTo);
-        lastRaiserId = userId;
-        if (chips - extra === 0) playerStates[userId] = "allIn";
-        lastAction = `${userId} raises to ${raiseTo}`;
-        break;
       }
-
-      case "allIn": {
-        const allInAmt = chips;
-        roundBets[userId] = myBet + allInAmt;
-        await ctx.db.patch(playerLedger._id, { chips: 0 });
-        newPot += allInAmt;
-        playerStates[userId] = "allIn";
-        if (myBet + allInAmt > newCurrentBet) {
-          newMinRaise = Math.max(
-            game.minRaise,
-            myBet + allInAmt - newCurrentBet,
-          );
-          newCurrentBet = myBet + allInAmt;
-          lastRaiserId = userId;
-        }
-        lastAction = `${userId} goes all-in for ${allInAmt}!`;
-        break;
-      }
-    }
-
-    // One player left (everyone else folded)?
-    const notFolded = game.playerOrder.filter(
-      (id) => playerStates[id] !== "folded",
-    );
-    if (notFolded.length === 1) {
-      await awardPot(
-        ctx,
-        roomId,
-        game,
-        notFolded[0],
-        newPot,
-        playerStates,
-        roundBets,
-        `${notFolded[0]} wins ${newPot} — everyone else folded`,
+      console.error(
+        `[playCard] Card not in hand. Sent: '${normalizedCard}' Hand:`,
+        normalizedPlayerHand,
       );
-      return;
+      throw new Error("Card not in hand");
     }
 
-    // Betting complete?
-    const bettingDone = isBettingComplete(
-      game.playerOrder,
-      playerStates,
-      roundBets,
-      newCurrentBet,
-      lastRaiserId,
-      userId,
-      action,
-    );
+    // ── Follow-suit validation ────────────────────────────────────────────────
+    const tricks = JSON.parse(game.tricks) as TrickEntry[];
+    const trickKeys = Object.keys(currentTrick);
 
-    if (bettingDone) {
+    if (trickKeys.length > 0) {
+      const trickLeaderId = getTrickLeader(tricks, game.playerOrder, declarerIdx);
+      const leadCard = normalizeCard(currentTrick[trickLeaderId] || "");
+
+      if (leadCard) {
+        const leadSuit = leadCard.slice(-1);
+        const hasSuit = normalizedPlayerHand.some((c) => c.slice(-1) === leadSuit);
+        if (hasSuit && normalizedCard.slice(-1) !== leadSuit) {
+          throw new Error("Must follow suit");
+        }
+      }
+    }
+
+    // ── Remove the card from the correct seat's hand ──────────────────────────
+    hands[resolvedPlayerId] = playerHand.filter((c) => normalizeCard(c) !== normalizedCard);
+    currentTrick[resolvedPlayerId] = normalizedCard;
+
+    const playersInTrick = Object.keys(currentTrick).length;
+
+    // ── Trick complete ────────────────────────────────────────────────────────
+    if (playersInTrick === 4) {
+      const trickLeaderId = getTrickLeader(tricks, game.playerOrder, declarerIdx);
+      const trumpSuit = contract.suit === "NT" ? null : contract.suit;
+      const winner = trickWinner(currentTrick, trickLeaderId, trumpSuit, game.playerOrder);
+
+      const winnerIdx = game.playerOrder.indexOf(winner);
+      const winnerTeam = winnerIdx % 2;
+      const newTricksTaken = [...game.tricksTaken];
+      newTricksTaken[winnerTeam]++;
+
+      tricks.push({ cards: { ...currentTrick }, leader: trickLeaderId, winner });
+
+      const totalTricks = tricks.length;
+
+      if (totalTricks === 13) {
+        const [nsDelta, ewDelta] = scoreHand(contract, newTricksTaken, game.playerOrder);
+        const newScores = [game.scores[0] + nsDelta, game.scores[1] + ewDelta];
+        const winnerTeamFinal = nsDelta >= ewDelta ? 0 : 1;
+
+        for (const ti of [0, 1]) {
+          const ledger = await getLedger(ctx, roomId, ti);
+          if (ledger) {
+            await ctx.db.patch(ledger._id, {
+              score: ledger.score + (ti === 0 ? nsDelta : ewDelta),
+              handsPlayed: ledger.handsPlayed + 1,
+              handsWon: ledger.handsWon + (ti === winnerTeamFinal ? 1 : 0),
+            });
+          }
+        }
+
+        const roomDoc = (await ctx.db.get(roomId)) as RoomDoc | null;
+        const gameOver =
+          roomDoc &&
+          (newScores[0] >= roomDoc.targetScore || newScores[1] >= roomDoc.targetScore);
+
+        await ctx.db.patch(game._id, {
+          hands: JSON.stringify(normalizeHands(hands)),
+          tricks: JSON.stringify(tricks),
+          currentTrick: "{}",
+          tricksTaken: newTricksTaken,
+          currentPlayerIndex: game.playerOrder.indexOf(winner),
+          status: "finished",
+          phase: "finished",
+          winnerTeam: winnerTeamFinal,
+          scores: newScores,
+          handScore: JSON.stringify([nsDelta, ewDelta]),
+          lastAction: `Hand complete! NS: ${nsDelta > 0 ? "+" : ""}${nsDelta} / EW: ${ewDelta > 0 ? "+" : ""}${ewDelta}. Total: NS ${newScores[0]} — EW ${newScores[1]}`,
+        });
+
+        if (gameOver) {
+          await ctx.db.patch(roomId, { status: "finished" });
+        }
+        return;
+      }
+
       await ctx.db.patch(game._id, {
-        pot: newPot,
-        currentBet: newCurrentBet,
-        minRaise: newMinRaise,
-        roundBets: JSON.stringify(roundBets),
-        playerStates: JSON.stringify(playerStates),
-        lastRaiserId,
-        lastAction,
+        hands: JSON.stringify(normalizeHands(hands)),
+        tricks: JSON.stringify(tricks),
+        currentTrick: "{}",
+        tricksTaken: newTricksTaken,
+        currentPlayerIndex: winnerIdx,
+        lastAction: `${winner} wins the trick! (${winnerTeam === 0 ? "NS" : "EW"} tricks: ${newTricksTaken[winnerTeam]})`,
       });
-      await ctx.scheduler.runAfter(500, internal.game.advancePhase, { roomId });
+
+      const nextPlayer = game.playerOrder[winnerIdx];
+      const nextActual = nextPlayer === dummyId ? declarerId : nextPlayer;
+      if (
+        nextActual.startsWith("bot_") ||
+        (nextPlayer === dummyId && declarerId.startsWith("bot_"))
+      ) {
+        await ctx.scheduler.runAfter(1000, internal.game.botPlay, { roomId });
+      }
       return;
     }
 
-    // Next player
-    const nextIdx = getNextPlayerIndex(
-      game.playerOrder,
-      game.currentPlayerIndex,
-      playerStates,
-    );
+    // ── Mid-trick: advance to next seat ───────────────────────────────────────
+    const nextIdx = (game.currentPlayerIndex + 1) % 4;
     await ctx.db.patch(game._id, {
-      pot: newPot,
-      currentBet: newCurrentBet,
-      minRaise: newMinRaise,
+      hands: JSON.stringify(normalizeHands(hands)),
+      currentTrick: JSON.stringify(currentTrick),
       currentPlayerIndex: nextIdx,
-      roundBets: JSON.stringify(roundBets),
-      playerStates: JSON.stringify(playerStates),
-      lastRaiserId,
-      lastAction,
+      lastAction: `${userId} plays ${normalizedCard}`,
     });
 
-    if (game.playerOrder[nextIdx].startsWith("bot_")) {
-      await ctx.scheduler.runAfter(1000, internal.game.botTurn, { roomId });
-    }
-  },
-});
-
-// ─── Check Betting Complete ───────────────────────────────────────────────────
-
-export const checkBettingComplete = internalMutation({
-  args: { roomId: v.id("rooms") },
-  handler: async (ctx, { roomId }) => {
-    const game = await getLatestGame(ctx, roomId);
-    if (!game || game.status !== "active") return;
-    const roundBets = JSON.parse(game.roundBets) as Record<string, number>;
-    const playerStates = JSON.parse(game.playerStates) as Record<
-      string,
-      string
-    >;
-    const eligible = game.playerOrder.filter(
-      (id) => playerStates[id] === "active",
-    );
-    const allCalled = eligible.every(
-      (id) => (roundBets[id] ?? 0) >= game.currentBet,
-    );
-    if (allCalled) {
-      await ctx.scheduler.runAfter(0, internal.game.advancePhase, { roomId });
-    }
-  },
-});
-
-// ─── Advance Phase ────────────────────────────────────────────────────────────
-
-export const advancePhase = internalMutation({
-  args: { roomId: v.id("rooms") },
-  handler: async (ctx, { roomId }) => {
-    const game = await getLatestGame(ctx, roomId);
-    if (!game || game.status !== "active") return;
-
-    const playerStates = JSON.parse(game.playerStates) as Record<
-      string,
-      string
-    >;
-    const roundBets: Record<string, number> = {};
-    game.playerOrder.forEach((id) => {
-      if (playerStates[id] !== "folded") roundBets[id] = 0;
-    });
-
-    const deck = [...game.deck];
-    let newCommunity = [...game.communityCards];
-    let newPhase = game.phase;
-
-    if (game.phase === "preflop") {
-      newPhase = "flop";
-      newCommunity = [...newCommunity, deck.pop()!, deck.pop()!, deck.pop()!];
-    } else if (game.phase === "flop") {
-      newPhase = "turn";
-      newCommunity = [...newCommunity, deck.pop()!];
-    } else if (game.phase === "turn") {
-      newPhase = "river";
-      newCommunity = [...newCommunity, deck.pop()!];
-    } else if (game.phase === "river") {
-      await doShowdown(ctx, game, roomId);
-      return;
-    } else {
-      return;
-    }
-
-    const n = game.playerOrder.length;
-    let firstActive = (game.dealerIndex + 1) % n;
-    let tries = 0;
-    while (
-      (playerStates[game.playerOrder[firstActive]] === "folded" ||
-        playerStates[game.playerOrder[firstActive]] === "allIn") &&
-      tries < n
+    const nextPlayer = game.playerOrder[nextIdx];
+    const nextActual = nextPlayer === dummyId ? declarerId : nextPlayer;
+    if (
+      nextActual.startsWith("bot_") ||
+      (nextPlayer === dummyId && declarerId.startsWith("bot_"))
     ) {
-      firstActive = (firstActive + 1) % n;
-      tries++;
+      await ctx.scheduler.runAfter(800, internal.game.botPlay, { roomId });
+    }
+  },
+});
+
+// ─── Bot Bid ───────────────────────────────────────────────────────────────────
+
+export const botBid = internalMutation({
+  args: { roomId: v.id("rooms") },
+  handler: async (ctx, { roomId }) => {
+    const game = await getLatestGame(ctx, roomId);
+    if (!game || game.status !== "active" || game.phase !== "bidding") return;
+
+    const botId = game.playerOrder[game.currentBidderIndex];
+    if (!botId.startsWith("bot_")) return;
+
+    const hands = JSON.parse(game.hands) as Record<string, string[]>;
+    const botHand = hands[botId] ?? [];
+    const bids = JSON.parse(game.bids) as BidEntry[];
+
+    const bid = getBotBid(botHand, bids, botId, game.playerOrder);
+    bids.push({ playerId: botId, bid });
+    const nextBidderIndex = (game.currentBidderIndex + 1) % 4;
+
+    if (isBiddingOver(bids)) {
+      const contract = determineContract(bids, game.playerOrder);
+      if (!contract) {
+        await ctx.db.patch(game._id, {
+          bids: JSON.stringify(bids),
+          phase: "finished",
+          status: "finished",
+          lastAction: "All four players passed — hand redealt.",
+        });
+        await ctx.scheduler.runAfter(2000, internal.game.nextHandAuto, { roomId });
+        return;
+      }
+      const declarerIdx = game.playerOrder.indexOf(contract.declarer);
+      const dummyIdx = (declarerIdx + 2) % 4;
+      const dummyId = game.playerOrder[dummyIdx];
+      const leaderIdx = (declarerIdx + 1) % 4;
+
+      await ctx.db.patch(game._id, {
+        bids: JSON.stringify(bids),
+        contract: JSON.stringify(contract),
+        phase: "playing",
+        currentPlayerIndex: leaderIdx,
+        dummyId,
+        lastAction: `Contract: ${contract.level}${contract.suit} by ${contract.declarer} — opening lead`,
+      });
+
+      const leaderPlayerId = game.playerOrder[leaderIdx];
+      const isLeaderBot = leaderPlayerId.startsWith("bot_");
+      const isLeaderDummy = leaderPlayerId === dummyId;
+      if (isLeaderBot || (isLeaderDummy && contract.declarer.startsWith("bot_"))) {
+        await ctx.scheduler.runAfter(1200, internal.game.botPlay, { roomId });
+      }
+      return;
     }
 
     await ctx.db.patch(game._id, {
-      deck,
-      communityCards: newCommunity,
-      phase: newPhase,
-      currentBet: 0,
-      minRaise: game.bigBlind,
-      currentPlayerIndex: firstActive,
-      roundBets: JSON.stringify(roundBets),
-      lastRaiserId: undefined,
-      lastAction: `${newPhase.charAt(0).toUpperCase() + newPhase.slice(1)} dealt`,
+      bids: JSON.stringify(bids),
+      currentBidderIndex: nextBidderIndex,
+      lastAction: `🤖 ${botId} bids ${bid}`,
     });
 
-    // All remaining players are all-in — auto-run rest of board
-    const eligible = game.playerOrder.filter(
-      (id) => playerStates[id] === "active",
-    );
-    if (eligible.length <= 1) {
-      await ctx.scheduler.runAfter(800, internal.game.advancePhase, { roomId });
-      return;
-    }
-
-    if (game.playerOrder[firstActive].startsWith("bot_")) {
-      await ctx.scheduler.runAfter(1000, internal.game.botTurn, { roomId });
+    const nextBidder = game.playerOrder[nextBidderIndex];
+    if (nextBidder.startsWith("bot_")) {
+      await ctx.scheduler.runAfter(900, internal.game.botBid, { roomId });
     }
   },
 });
 
-// ─── Showdown ─────────────────────────────────────────────────────────────────
+// ─── Bot Play ──────────────────────────────────────────────────────────────────
 
-async function doShowdown(
-  ctx: MutationCtx,
-  game: GameDoc,
-  roomId: Id<"rooms">,
-): Promise<void> {
-  const playerStates = JSON.parse(game.playerStates) as Record<string, string>;
-  const holeCards = JSON.parse(game.holeCards) as Record<string, string[]>;
-  const activePlayers = game.playerOrder.filter(
-    (id) => playerStates[id] !== "folded",
-  );
+export const botPlay = internalMutation({
+  args: { roomId: v.id("rooms") },
+  handler: async (ctx, { roomId }) => {
+    const game = await getLatestGame(ctx, roomId);
+    if (!game || game.status !== "active" || game.phase !== "playing") return;
 
-  const evals = activePlayers.map((id) => ({
-    id,
-    result: evaluateHand([...(holeCards[id] ?? []), ...game.communityCards]),
-  }));
+    const contract = JSON.parse(game.contract!) as Contract;
+    const dummyId = game.dummyId!;
+    const declarerId = contract.declarer;
+    const currentPlayerId = game.playerOrder[game.currentPlayerIndex];
 
-  const maxVal = Math.max(...evals.map((e) => e.result.value));
-  const winners = evals.filter((e) => e.result.value === maxVal);
+    const actorId = currentPlayerId === dummyId ? declarerId : currentPlayerId;
+    if (!actorId.startsWith("bot_")) return;
 
-  // Distribute pot: equal share per winner, odd chip goes to first winner
-  // by seat order (standard casino rule — leftmost active player after dealer).
-  const share = Math.floor(game.pot / winners.length);
-  const remainder = game.pot - share * winners.length;
+    const hands = JSON.parse(game.hands) as Record<string, string[]>;
+    const tricks = JSON.parse(game.tricks) as TrickEntry[];
+    const currentTrick = JSON.parse(game.currentTrick) as Record<string, string>;
+    const declarerIdx = game.playerOrder.indexOf(declarerId);
 
-  for (let i = 0; i < winners.length; i++) {
-    const w = winners[i];
-    const ledger = await getLedger(ctx, w.id, roomId);
-    if (ledger) {
-      // First winner in seat order gets the odd chip(s)
-      const bonus = i === 0 ? remainder : 0;
-      await ctx.db.patch(ledger._id, {
-        chips: ledger.chips + share + bonus,
-        handsWon: ledger.handsWon + 1,
-        handsPlayed: ledger.handsPlayed + 1,
+    const trickLeader = getTrickLeader(tricks, game.playerOrder, declarerIdx);
+    const trumpSuit = contract.suit === "NT" ? null : contract.suit;
+
+    const card = getBotCard(
+      hands[currentPlayerId] ?? [],
+      currentTrick,
+      trickLeader,
+      trumpSuit,
+      currentPlayerId,
+    );
+
+    hands[currentPlayerId] = (hands[currentPlayerId] ?? []).filter(
+      (c) => normalizeCard(c) !== card,
+    );
+    currentTrick[currentPlayerId] = normalizeCard(card);
+
+    const playersInTrick = Object.keys(currentTrick).length;
+
+    if (playersInTrick === 4) {
+      const winner = trickWinner(currentTrick, trickLeader, trumpSuit, game.playerOrder);
+      const winnerIdx = game.playerOrder.indexOf(winner);
+      const winnerTeam = winnerIdx % 2;
+      const newTricksTaken = [...game.tricksTaken];
+      newTricksTaken[winnerTeam]++;
+      tricks.push({ cards: { ...currentTrick }, leader: trickLeader, winner });
+
+      if (tricks.length === 13) {
+        const [nsDelta, ewDelta] = scoreHand(contract, newTricksTaken, game.playerOrder);
+        const newScores = [game.scores[0] + nsDelta, game.scores[1] + ewDelta];
+        const winnerTeamFinal = nsDelta >= ewDelta ? 0 : 1;
+
+        for (const ti of [0, 1]) {
+          const ledger = await getLedger(ctx, roomId, ti);
+          if (ledger) {
+            await ctx.db.patch(ledger._id, {
+              score: ledger.score + (ti === 0 ? nsDelta : ewDelta),
+              handsPlayed: ledger.handsPlayed + 1,
+              handsWon: ledger.handsWon + (ti === winnerTeamFinal ? 1 : 0),
+            });
+          }
+        }
+
+        const room = (await ctx.db.get(roomId)) as RoomDoc | null;
+        const gameOver =
+          room && (newScores[0] >= room.targetScore || newScores[1] >= room.targetScore);
+
+        await ctx.db.patch(game._id, {
+          hands: JSON.stringify(normalizeHands(hands)),
+          tricks: JSON.stringify(tricks),
+          currentTrick: "{}",
+          tricksTaken: newTricksTaken,
+          currentPlayerIndex: winnerIdx,
+          status: "finished",
+          phase: "finished",
+          winnerTeam: winnerTeamFinal,
+          scores: newScores,
+          handScore: JSON.stringify([nsDelta, ewDelta]),
+          lastAction: `Hand complete! NS: ${nsDelta > 0 ? "+" : ""}${nsDelta} / EW: ${ewDelta > 0 ? "+" : ""}${ewDelta}`,
+        });
+        if (gameOver) await ctx.db.patch(roomId, { status: "finished" });
+        return;
+      }
+
+      await ctx.db.patch(game._id, {
+        hands: JSON.stringify(normalizeHands(hands)),
+        tricks: JSON.stringify(tricks),
+        currentTrick: "{}",
+        tricksTaken: newTricksTaken,
+        currentPlayerIndex: winnerIdx,
+        lastAction: `🤖 ${currentPlayerId} plays ${card}. ${winner} wins the trick!`,
       });
+
+      const nextPlayer = game.playerOrder[winnerIdx];
+      const nextActual = nextPlayer === dummyId ? declarerId : nextPlayer;
+      if (
+        nextActual.startsWith("bot_") ||
+        (nextPlayer === dummyId && declarerId.startsWith("bot_"))
+      ) {
+        await ctx.scheduler.runAfter(800, internal.game.botPlay, { roomId });
+      }
+      return;
     }
-  }
 
-  const winnerSet = new Set(winners.map((w) => w.id));
-  for (const id of game.playerOrder.filter((id) => !winnerSet.has(id))) {
-    const ledger = await getLedger(ctx, id, roomId);
-    if (ledger)
-      await ctx.db.patch(ledger._id, { handsPlayed: ledger.handsPlayed + 1 });
-  }
+    const nextIdx = (game.currentPlayerIndex + 1) % 4;
+    await ctx.db.patch(game._id, {
+      hands: JSON.stringify(normalizeHands(hands)),
+      currentTrick: JSON.stringify(currentTrick),
+      currentPlayerIndex: nextIdx,
+      lastAction: `🤖 ${currentPlayerId} plays ${card}`,
+    });
 
-  const winningHand = winners[0].result.rank;
-  const winnerIds = winners.map((w) => w.id);
-
-  await ctx.db.patch(game._id, {
-    phase: "showdown",
-    status: "finished",
-    winnerId: winners[0].id,
-    winnerIds,
-    winningHand,
-    lastAction: `Showdown: ${winnerIds.join(", ")} wins with ${winningHand}!`,
-  });
-}
+    const nextPlayer = game.playerOrder[nextIdx];
+    const nextActual = nextPlayer === dummyId ? declarerId : nextPlayer;
+    if (
+      nextActual.startsWith("bot_") ||
+      (nextPlayer === dummyId && declarerId.startsWith("bot_"))
+    ) {
+      await ctx.scheduler.runAfter(700, internal.game.botPlay, { roomId });
+    }
+  },
+});
 
 // ─── Next Hand ────────────────────────────────────────────────────────────────
+
+export const nextHandAuto = internalMutation({
+  args: { roomId: v.id("rooms") },
+  handler: async (ctx, { roomId }) => {
+    const room = (await ctx.db.get(roomId)) as RoomDoc | null;
+    if (!room || room.status !== "playing") return;
+
+    const finishedGame = await getLatestGame(ctx, roomId);
+    if (!finishedGame || finishedGame.status !== "finished") return;
+
+    const players = (await ctx.db
+      .query("players")
+      .withIndex("by_room", (q) => q.eq("roomId", roomId))
+      .collect()) as PlayerDoc[];
+
+    const sorted = players.sort(
+      (a, b) =>
+        finishedGame.playerOrder.indexOf(a.userId) -
+        finishedGame.playerOrder.indexOf(b.userId),
+    );
+    const playerOrder = finishedGame.playerOrder;
+    const newDealerIndex = (finishedGame.dealerIndex + 1) % 4;
+
+    await dealHand(
+      ctx,
+      roomId,
+      room,
+      sorted,
+      playerOrder,
+      newDealerIndex,
+      finishedGame.handNumber + 1,
+      finishedGame.scores,
+    );
+
+    const newGame = await getLatestGame(ctx, roomId);
+    if (newGame) {
+      const firstBidder = newGame.playerOrder[newGame.currentBidderIndex];
+      if (firstBidder.startsWith("bot_")) {
+        await ctx.scheduler.runAfter(1200, internal.game.botBid, { roomId });
+      }
+    }
+  },
+});
 
 export const nextHand = mutation({
   args: { roomId: v.id("rooms"), requesterId: v.string() },
@@ -1089,57 +1177,37 @@ export const nextHand = mutation({
     if (!room) throw new Error("Room not found");
 
     const finishedGame = await getLatestGame(ctx, roomId);
-    if (!finishedGame || finishedGame.status !== "finished") {
+    if (!finishedGame || finishedGame.status !== "finished")
       throw new Error("Hand not finished");
-    }
-
-    const ledgers = (await ctx.db
-      .query("chipLedger")
-      .withIndex("by_room", (q) => q.eq("roomId", roomId))
-      .collect()) as ChipLedgerDoc[];
-
-    const activeLedgers = ledgers.filter((l) => l.chips > 0);
-    if (activeLedgers.length < 2) {
-      await ctx.db.patch(roomId, { status: "finished" });
-      return;
-    }
-
-    const playerOrder = activeLedgers
-      .sort(
-        (a, b) =>
-          finishedGame.playerOrder.indexOf(a.userId) -
-          finishedGame.playerOrder.indexOf(b.userId),
-      )
-      .map((l) => l.userId);
 
     const players = (await ctx.db
       .query("players")
       .withIndex("by_room", (q) => q.eq("roomId", roomId))
       .collect()) as PlayerDoc[];
 
-    const activePlayers = players
-      .filter((p) => activeLedgers.some((l) => l.userId === p.userId))
-      .sort(
-        (a, b) => playerOrder.indexOf(a.userId) - playerOrder.indexOf(b.userId),
-      );
+    const sorted = players.sort(
+      (a, b) =>
+        finishedGame.playerOrder.indexOf(a.userId) -
+        finishedGame.playerOrder.indexOf(b.userId),
+    );
 
-    const newDealerIndex = (finishedGame.dealerIndex + 1) % playerOrder.length;
-
-    const gameId = await dealHand(
+    const newDealerIndex = (finishedGame.dealerIndex + 1) % 4;
+    await dealHand(
       ctx,
       roomId,
       room,
-      activePlayers,
-      playerOrder,
+      sorted,
+      finishedGame.playerOrder,
       newDealerIndex,
       finishedGame.handNumber + 1,
+      finishedGame.scores,
     );
 
     const newGame = await getLatestGame(ctx, roomId);
     if (newGame) {
-      const firstActorId = newGame.playerOrder[newGame.currentPlayerIndex];
-      if (firstActorId.startsWith("bot_")) {
-        await ctx.scheduler.runAfter(1200, internal.game.botTurn, { roomId });
+      const firstBidder = newGame.playerOrder[newGame.currentBidderIndex];
+      if (firstBidder.startsWith("bot_")) {
+        await ctx.scheduler.runAfter(1200, internal.game.botBid, { roomId });
       }
     }
   },

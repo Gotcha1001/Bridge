@@ -20,10 +20,10 @@ export default defineSchema({
       v.literal("playing"),
       v.literal("finished")
     ),
-    maxPlayers: v.number(),
+    maxPlayers: v.number(), // always 4 for Bridge
     playerIds: v.array(v.string()),
-    bigBlind: v.number(),
-    startingChips: v.number(),
+    // Bridge uses a target score (e.g. 100 points), no big blind
+    targetScore: v.number(),
     createdAt: v.number(),
   }).index("by_status", ["status"]),
 
@@ -35,58 +35,75 @@ export default defineSchema({
     isBot: v.boolean(),
     isReady: v.boolean(),
     isConnected: v.boolean(),
-    chips: v.number(),
-    seatIndex: v.number(),
+    // Bridge: players are on a team (0 = North/South, 1 = East/West)
+    teamIndex: v.number(),
+    seatIndex: v.number(), // 0=North, 1=East, 2=South, 3=West
   })
     .index("by_room", ["roomId"])
     .index("by_user_room", ["userId", "roomId"]),
 
   games: defineTable({
     roomId: v.id("rooms"),
-    // Deck stored as serialized card strings "AS","KH","2D" etc.
+
+    // Deck & cards
     deck: v.array(v.string()),
-    // Hole cards per player: { [playerId]: ["AS","KH"] }
-    holeCards: v.string(), // JSON stringified
-    communityCards: v.array(v.string()),
-    pot: v.number(),
-    sidePots: v.string(), // JSON: [{amount, eligiblePlayerIds}]
-    currentBet: v.number(),
-    minRaise: v.number(),
-    bigBlind: v.number(),
+    // hands: { [playerId]: ["AS","KH",...] } - each player gets 13 cards
+    hands: v.string(), // JSON stringified
+
+    // ── Bidding phase ──────────────────────────────────────────────────
+    // phase: "bidding" | "playing" | "finished"
     phase: v.union(
-      v.literal("preflop"),
-      v.literal("flop"),
-      v.literal("turn"),
-      v.literal("river"),
-      v.literal("showdown")
+      v.literal("bidding"),
+      v.literal("playing"),
+      v.literal("finished")
     ),
-    dealerIndex: v.number(),
+    // bids: array of { playerId, bid } in order. bid = "pass"|"1C"|"2NT"|"X"|"XX"|etc.
+    bids: v.string(), // JSON
+    // contract: the final contract e.g. { level:3, suit:"NT", declarer:"userId", doubled:0|1|2 }
+    contract: v.optional(v.string()), // JSON
+    // currentBidderIndex: index into playerOrder
+    currentBidderIndex: v.number(),
+
+    // ── Playing phase ──────────────────────────────────────────────────
+    // tricks: array of completed tricks [{cards:{[playerId]:card}, winner:playerId}]
+    tricks: v.string(), // JSON
+    // currentTrick: { [playerId]: card } for the trick in progress
+    currentTrick: v.string(), // JSON
+    // trickCount per team: [NS_tricks, EW_tricks]
+    tricksTaken: v.array(v.number()),
+    // whose turn it is to play a card (index into playerOrder)
     currentPlayerIndex: v.number(),
-    playerOrder: v.array(v.string()),
-    // Per-round bets
-    roundBets: v.string(), // JSON: { [playerId]: number }
-    // Player states: fold/active/allIn
-    playerStates: v.string(), // JSON: { [playerId]: "active"|"folded"|"allIn" }
+    // dummy's hand is visible once playing starts
+    dummyId: v.optional(v.string()),
+
+    // ── Shared ─────────────────────────────────────────────────────────
+    dealerIndex: v.number(),
+    playerOrder: v.array(v.string()), // [North, East, South, West]
     lastAction: v.optional(v.string()),
-    lastRaiserId: v.optional(v.string()),
-    winnerId: v.optional(v.string()),
-    winnerIds: v.optional(v.array(v.string())),
-    winningHand: v.optional(v.string()),
     status: v.union(v.literal("active"), v.literal("finished")),
     handNumber: v.number(),
     createdAt: v.number(),
+
+    // ── Scoring ────────────────────────────────────────────────────────
+    // winnerTeam: 0 (NS) | 1 (EW)
+    winnerTeam: v.optional(v.number()),
+    // scores accumulated: [NS_total, EW_total]
+    scores: v.array(v.number()),
+    // hand score delta: [NS_delta, EW_delta]
+    handScore: v.optional(v.string()), // JSON
   }).index("by_room", ["roomId"]),
 
-  // Per-player chip ledger across hands
-  chipLedger: defineTable({
+  // Per-team score ledger
+  scoreLedger: defineTable({
     roomId: v.id("rooms"),
-    userId: v.string(),
-    chips: v.number(),
+    // teamIndex: 0 = NS, 1 = EW
+    teamIndex: v.number(),
+    score: v.number(),
     handsPlayed: v.number(),
     handsWon: v.number(),
   })
     .index("by_room", ["roomId"])
-    .index("by_user_room", ["userId", "roomId"]),
+    .index("by_room_team", ["roomId", "teamIndex"]),
 
   messages: defineTable({
     roomId: v.id("rooms"),
