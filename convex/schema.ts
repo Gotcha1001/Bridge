@@ -18,7 +18,7 @@ export default defineSchema({
     status: v.union(
       v.literal("waiting"),
       v.literal("playing"),
-      v.literal("finished")
+      v.literal("finished"),
     ),
     maxPlayers: v.number(), // always 4 for Bridge
     playerIds: v.array(v.string()),
@@ -55,10 +55,11 @@ export default defineSchema({
     phase: v.union(
       v.literal("bidding"),
       v.literal("playing"),
-      v.literal("finished")
+      v.literal("finished"),
     ),
     // bids: array of { playerId, bid } in order. bid = "pass"|"1C"|"2NT"|"X"|"XX"|etc.
     bids: v.string(), // JSON
+    vulnerable: v.array(v.boolean()),
     // contract: the final contract e.g. { level:3, suit:"NT", declarer:"userId", doubled:0|1|2 }
     contract: v.optional(v.string()), // JSON
     // currentBidderIndex: index into playerOrder
