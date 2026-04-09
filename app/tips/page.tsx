@@ -1,7 +1,6 @@
 "use client";
 
 import { motion } from "framer-motion";
-import Image from "next/image";
 import {
   BookOpen,
   ChevronRight,
@@ -10,220 +9,229 @@ import {
   Zap,
   Trophy,
   Info,
+  Users,
 } from "lucide-react";
-
-// ─── Tip images ───────────────────────────────────────────────────────────────
-const TIPS = [
-  {
-    id: 1,
-    src: "/tips/tip1.jpg",
-    title: "Hand Rankings",
-    caption:
-      "Know which hands beat which — from High Card all the way up to Royal Flush.",
-  },
-  {
-    id: 2,
-    src: "/tips/tip2.jpg",
-    title: "Position is Power",
-    caption:
-      "Acting last gives you more information. The dealer button is the most powerful seat.",
-  },
-  {
-    id: 3,
-    src: "/tips/tip3.jpg",
-    title: "Reading the Board",
-    caption:
-      "Learn to spot flushes, straights, and pair boards to understand your risk.",
-  },
-  {
-    id: 4,
-    src: "/tips/tip4.jpg",
-    title: "Bet Sizing",
-    caption:
-      "Size your bets with purpose. Too small invites calls; too large drives folds.",
-  },
-  {
-    id: 5,
-    src: "/tips/tip5.jpg",
-    title: "Bluffing & Tells",
-    caption:
-      "Well-timed bluffs can win pots without the best hand — but pick your spots carefully.",
-  },
-];
 
 // ─── Rules sections ───────────────────────────────────────────────────────────
 const RULES = [
   {
     icon: BookOpen,
-    color: "text-emerald-400",
-    bg: "bg-emerald-400/10 border-emerald-400/20",
+    color: "text-purple-400",
+    bg: "bg-purple-400/10 border-purple-400/20",
     title: "The Basics",
     items: [
-      "Each player is dealt 2 private hole cards face down.",
-      "5 community cards are dealt face up in three stages: Flop (3), Turn (1), River (1).",
-      "Players make the best 5-card hand using any combination of their 2 hole cards and the 5 community cards.",
-      "The player with the best hand at showdown wins the pot.",
+      "Bridge is a 4-player trick-taking card game played in two partnerships: North/South vs East/West.",
+      "A standard 52-card deck is dealt equally — 13 cards per player.",
+      "The game has two phases: the Bidding (auction) and the Play (tricks).",
+      "The partnership that wins the auction becomes the declaring side and must fulfill their contract.",
+      "The other partnership becomes the defenders and tries to stop them.",
     ],
   },
   {
     icon: Zap,
     color: "text-amber-400",
     bg: "bg-amber-400/10 border-amber-400/20",
-    title: "Betting Rounds",
+    title: "The Bidding (Auction)",
     items: [
-      "Pre-Flop — After hole cards are dealt. Small blind and big blind post forced bets.",
-      "Flop — After the first 3 community cards are revealed.",
-      "Turn — After the 4th community card is revealed.",
-      "River — After the 5th and final community card is revealed.",
-      "On each street, players can Check, Bet, Call, Raise, or Fold.",
+      "Bidding starts with the player left of the dealer and goes clockwise.",
+      "A bid is a number (1–7) plus a suit (♣ ♦ ♥ ♠) or No Trump (NT). Example: 2♥ means your team will take 8 tricks with hearts as trumps.",
+      "Each bid must be higher than the last — either a higher number, or the same number in a higher-ranking suit (♣ < ♦ < ♥ < ♠ < NT).",
+      "You can also Pass, Double (X), or Redouble (XX) instead of bidding.",
+      "Three consecutive passes after a bid ends the auction. The final bid becomes the contract.",
+      "The first player on the winning side to bid the contract's suit becomes the Declarer.",
+    ],
+  },
+  {
+    icon: Users,
+    color: "text-blue-400",
+    bg: "bg-blue-400/10 border-blue-400/20",
+    title: "The Dummy",
+    items: [
+      "After the auction, Declarer's partner (the Dummy) lays all their cards face-up on the table.",
+      "The Dummy does not play — the Declarer plays both hands.",
+      "The opening lead is made by the defender to Declarer's left, before Dummy is revealed.",
+      "This is a key Bridge mechanic — understanding Dummy play is essential to good declaring.",
     ],
   },
   {
     icon: Trophy,
     color: "text-yellow-400",
     bg: "bg-yellow-400/10 border-yellow-400/20",
-    title: "Hand Rankings (Best → Worst)",
+    title: "Playing Tricks",
     items: [
-      "🏆 Royal Flush — A K Q J 10, all same suit",
-      "✨ Straight Flush — Five consecutive cards, same suit",
-      "4️⃣  Four of a Kind — Four cards of the same rank",
-      "🏠 Full House — Three of a kind + a pair",
-      "♠ Flush — Any five cards of the same suit",
-      "➡️ Straight — Five consecutive cards, any suit",
-      "3️⃣  Three of a Kind — Three cards of the same rank",
-      "✌️ Two Pair — Two different pairs",
-      "1️⃣  One Pair — Two cards of the same rank",
-      "🃏 High Card — None of the above; highest card plays",
+      "Play goes clockwise. Each player contributes one card to form a trick.",
+      "You must follow the suit led if you can. If you can't, you may play any card.",
+      "The highest card of the led suit wins the trick — unless a trump card is played.",
+      "Any trump card beats any non-trump card. The highest trump wins if multiple are played.",
+      "The winner of each trick leads the next one.",
+      "13 tricks are played per hand. The contract level + 6 = tricks needed to make the contract (e.g. 3NT needs 9 tricks).",
     ],
   },
   {
     icon: Shield,
-    color: "text-blue-400",
-    bg: "bg-blue-400/10 border-blue-400/20",
-    title: "Key Rules",
+    color: "text-rose-400",
+    bg: "bg-rose-400/10 border-rose-400/20",
+    title: "Scoring",
     items: [
-      "The dealer button moves clockwise after each hand.",
-      "Small blind = half the big blind. Both are forced bets.",
-      "In heads-up play, the dealer posts the small blind and acts first pre-flop.",
-      "All-in players can only win the portion of the pot they contributed to.",
-      "If two players tie, the pot is split equally (odd chip to first left of dealer).",
-      "A player with no chips remaining is eliminated from the game.",
+      "Making your contract scores points below the line. Failing (going down) gives the opponents penalty points.",
+      "Doubled contracts score double if made, but concede larger penalties if failed.",
+      "Overtricks (extra tricks beyond the contract) score bonus points above the line.",
+      "Game is typically won by the first team to reach the target score (e.g. 100 points).",
+      "Slam bonuses: bidding and making 12 tricks (Small Slam) or all 13 (Grand Slam) scores large bonuses.",
     ],
   },
   {
     icon: Star,
-    color: "text-purple-400",
-    bg: "bg-purple-400/10 border-purple-400/20",
+    color: "text-indigo-400",
+    bg: "bg-indigo-400/10 border-indigo-400/20",
     title: "Beginner Tips",
     items: [
-      "Play tight early — only bet on strong starting hands like high pairs or A-K.",
-      "Pay attention to position. Late position (near dealer) gives you a big advantage.",
-      "Don't be afraid to fold. Saving chips is just as important as winning them.",
-      "Watch your opponents. Betting patterns reveal a lot about their hand strength.",
-      "Manage your bankroll. Never risk chips you can't afford to lose in one hand.",
+      "Count your High Card Points (HCP): Ace=4, King=3, Queen=2, Jack=1. 12+ HCP is generally enough to open the bidding.",
+      "With a balanced hand and 15–17 HCP, open 1NT — it's the most descriptive bid in the game.",
+      "Support your partner's suit with 3+ cards rather than introducing a new suit when possible.",
+      "As a defender, lead the top of a sequence (e.g. K from KQJ) to build tricks safely.",
+      "Second hand plays low, third hand plays high — a classic defensive guideline.",
+      "Count trumps as they're played so you know when the opponents are out of them.",
+      "Communication with your partner is through bidding only — no table talk!",
     ],
   },
+];
+
+// ─── Quick reference ──────────────────────────────────────────────────────────
+const SUIT_RANK = [
+  {
+    suit: "♣",
+    name: "Clubs",
+    color: "text-gray-700 dark:text-gray-300",
+    rank: "Lowest",
+  },
+  { suit: "♦", name: "Diamonds", color: "text-red-500", rank: "" },
+  { suit: "♥", name: "Hearts", color: "text-red-500", rank: "" },
+  {
+    suit: "♠",
+    name: "Spades",
+    color: "text-gray-700 dark:text-gray-300",
+    rank: "",
+  },
+  { suit: "NT", name: "No Trump", color: "text-purple-400", rank: "Highest" },
+];
+
+const TRICKS_TABLE = [
+  { level: 1, tricks: 7 },
+  { level: 2, tricks: 8 },
+  { level: 3, tricks: 9 },
+  { level: 4, tricks: 10 },
+  { level: 5, tricks: 11 },
+  { level: 6, tricks: 12 },
+  { level: 7, tricks: 13 },
 ];
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export default function TipsPage() {
   return (
-    <main className="min-h-screen bg-white dark:bg-emerald-950 pb-16 overflow-x-hidden">
-      {/* Animated blobs (dark mode) */}
-      <div className="hidden dark:block fixed inset-0 pointer-events-none z-0 overflow-hidden">
-        <motion.div
-          className="absolute top-[-200px] left-[-200px] w-[600px] h-[600px] rounded-full bg-emerald-900 opacity-30"
-          animate={{ scale: [1, 1.2, 1], x: [0, 80, 0], y: [0, -60, 0] }}
-          transition={{ duration: 28, repeat: Infinity, repeatType: "mirror" }}
-        />
-        <motion.div
-          className="absolute bottom-[-300px] right-[-200px] w-[700px] h-[700px] rounded-full bg-teal-950 opacity-25"
-          animate={{ scale: [1, 1.15, 1], x: [0, -60, 0], y: [0, 80, 0] }}
-          transition={{ duration: 35, repeat: Infinity, repeatType: "mirror" }}
-        />
-      </div>
+    <main className="min-h-screen bg-white dark:bg-[#0f0a1e] pb-16 overflow-x-hidden">
+      {/* Subtle static bg tint for dark mode */}
+      <div className="hidden dark:block fixed inset-0 pointer-events-none z-0 bg-gradient-to-br from-purple-950/40 via-transparent to-indigo-950/30" />
 
-      <div className="relative z-10 max-w-9xl mx-auto px-4 sm:px-8 pt-10">
+      <div className="relative z-10 max-w-3xl mx-auto px-4 sm:px-8 pt-10">
         {/* ── Header ── */}
         <motion.div
           initial={{ opacity: 0, y: 24 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.55 }}
+          transition={{ duration: 0.5 }}
           className="mb-10"
         >
           <div className="flex items-center gap-3 mb-2">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 shadow-lg shadow-emerald-500/30">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-600 shadow-lg shadow-purple-500/30">
               <BookOpen className="h-5 w-5 text-white" />
             </div>
             <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-black dark:text-white">
-              Tips &amp; Rules
+              How to Play Bridge
             </h1>
           </div>
-          <p className="text-gray-500 dark:text-emerald-300 text-sm sm:text-base max-w-xl">
-            New to Texas Hold&apos;em? Start here. Visual guides, hand rankings,
-            and everything you need to play with confidence.
+          <p className="text-gray-500 dark:text-purple-300 text-sm sm:text-base max-w-xl">
+            New to Contract Bridge? This guide covers everything — the auction,
+            tricks, scoring, and strategy tips to get you started.
           </p>
         </motion.div>
 
-        {/* ── Visual Tip Cards — full-width stacked ── */}
+        {/* ── Suit rank quick reference ── */}
         <motion.section
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1, duration: 0.55 }}
-          className="mb-14"
+          transition={{ delay: 0.1, duration: 0.5 }}
+          className="mb-8 p-5 rounded-2xl border border-purple-200 dark:border-purple-800/50 bg-purple-50 dark:bg-purple-900/20"
         >
-          <h2 className="text-xs font-bold uppercase tracking-[0.18em] text-gray-400 dark:text-emerald-400 mb-5">
-            Visual Guides
+          <h2 className="text-xs font-bold uppercase tracking-widest text-purple-500 dark:text-purple-400 mb-4">
+            Suit Ranking (Bidding Order)
           </h2>
-
-          <div className="flex flex-col gap-6">
-            {TIPS.map((tip, i) => (
-              <motion.div
-                key={tip.id}
-                initial={{ opacity: 0, y: 24 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.15 + i * 0.1, duration: 0.55 }}
-                className="group flex flex-col rounded-2xl overflow-hidden border border-gray-200 dark:border-emerald-800/60 bg-gray-50 dark:bg-emerald-950/50 shadow-sm hover:shadow-xl dark:hover:shadow-emerald-900/40 transition-all duration-300"
-              >
-                {/* Full-width image */}
-                <div className="relative w-full aspect-video overflow-hidden bg-gray-100 dark:bg-emerald-900/40">
-                  <Image
-                    src={tip.src}
-                    alt={tip.title}
-                    fill
-                    className="object-cover group-hover:scale-[1.03] transition-transform duration-500"
-                    sizes="(max-width: 1024px) 100vw, 1024px"
-                  />
-                  {/* Number badge */}
-                  <div className="absolute top-3 left-3 w-7 h-7 rounded-full bg-emerald-600 text-white text-xs font-black flex items-center justify-center shadow-lg">
-                    {tip.id}
-                  </div>
-                </div>
-
-                {/* Caption */}
-                <div className="px-5 py-4 flex flex-col gap-1">
-                  <span className="text-base font-bold text-black dark:text-white">
-                    {tip.title}
+          <div className="flex items-center gap-2 flex-wrap">
+            {SUIT_RANK.map((s, i) => (
+              <div key={s.suit} className="flex items-center gap-1.5">
+                <span className={`text-xl font-bold ${s.color}`}>{s.suit}</span>
+                <span className="text-xs text-gray-500 dark:text-purple-300">
+                  {s.name}
+                </span>
+                {s.rank && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-purple-200 dark:bg-purple-800 text-purple-700 dark:text-purple-200 font-semibold">
+                    {s.rank}
                   </span>
-                  <span className="text-sm text-gray-500 dark:text-emerald-300 leading-relaxed">
-                    {tip.caption}
-                  </span>
-                </div>
-              </motion.div>
+                )}
+                {i < SUIT_RANK.length - 1 && (
+                  <ChevronRight className="h-3 w-3 text-gray-300 dark:text-purple-700" />
+                )}
+              </div>
             ))}
           </div>
         </motion.section>
 
+        {/* ── Tricks needed table ── */}
+        <motion.section
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.15, duration: 0.5 }}
+          className="mb-10 p-5 rounded-2xl border border-indigo-200 dark:border-indigo-800/50 bg-indigo-50 dark:bg-indigo-900/20"
+        >
+          <h2 className="text-xs font-bold uppercase tracking-widest text-indigo-500 dark:text-indigo-400 mb-4">
+            Contract Level → Tricks Needed
+          </h2>
+          <div className="flex gap-2 flex-wrap">
+            {TRICKS_TABLE.map((row) => (
+              <div
+                key={row.level}
+                className="flex flex-col items-center px-3 py-2 rounded-xl bg-white dark:bg-indigo-900/40 border border-indigo-200 dark:border-indigo-700/50 min-w-[52px]"
+              >
+                <span className="text-lg font-black text-indigo-600 dark:text-indigo-300">
+                  {row.level}
+                </span>
+                <span className="text-[10px] text-gray-400 dark:text-indigo-400 uppercase tracking-wide">
+                  level
+                </span>
+                <div className="my-1 h-px w-full bg-indigo-100 dark:bg-indigo-700/50" />
+                <span className="text-base font-bold text-black dark:text-white">
+                  {row.tricks}
+                </span>
+                <span className="text-[10px] text-gray-400 dark:text-indigo-400 uppercase tracking-wide">
+                  tricks
+                </span>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-gray-400 dark:text-indigo-500 mt-3">
+            Formula: Contract level + 6 = tricks required to make the contract.
+          </p>
+        </motion.section>
+
         {/* ── Divider ── */}
-        <div className="flex items-center gap-3 mb-10">
-          <div className="flex-1 h-px bg-gray-200 dark:bg-emerald-800/50" />
-          <span className="text-xs font-bold uppercase tracking-[0.18em] text-gray-400 dark:text-emerald-500 flex items-center gap-1.5">
+        <div className="flex items-center gap-3 mb-8">
+          <div className="flex-1 h-px bg-gray-200 dark:bg-purple-900/60" />
+          <span className="text-xs font-bold uppercase tracking-widest text-gray-400 dark:text-purple-500 flex items-center gap-1.5">
             <Info className="h-3 w-3" /> Rules &amp; Strategy
           </span>
-          <div className="flex-1 h-px bg-gray-200 dark:bg-emerald-800/50" />
+          <div className="flex-1 h-px bg-gray-200 dark:bg-purple-900/60" />
         </div>
 
-        {/* ── Rules Sections ── */}
+        {/* ── Rules sections ── */}
         <div className="flex flex-col gap-5">
           {RULES.map((section, i) => {
             const Icon = section.icon;
@@ -232,7 +240,7 @@ export default function TipsPage() {
                 key={section.title}
                 initial={{ opacity: 0, x: -16 }}
                 animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: 0.3 + i * 0.07, duration: 0.5 }}
+                transition={{ delay: 0.2 + i * 0.07, duration: 0.5 }}
                 className={`rounded-2xl border p-5 ${section.bg}`}
               >
                 <div className="flex items-center gap-2 mb-4">
@@ -245,7 +253,7 @@ export default function TipsPage() {
                   {section.items.map((item, j) => (
                     <li
                       key={j}
-                      className="flex items-start gap-2.5 text-sm text-gray-700 dark:text-emerald-100"
+                      className="flex items-start gap-2.5 text-sm text-gray-700 dark:text-purple-100"
                     >
                       <ChevronRight
                         className={`h-4 w-4 mt-0.5 flex-shrink-0 ${section.color}`}
@@ -259,12 +267,12 @@ export default function TipsPage() {
           })}
         </div>
 
-        {/* ── Footer note ── */}
+        {/* ── Footer ── */}
         <motion.p
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ delay: 0.9 }}
-          className="mt-10 text-center text-xs text-gray-400 dark:text-emerald-600"
+          className="mt-10 text-center text-xs text-gray-400 dark:text-purple-700"
         >
           Ready to play? Head to the Lobby or challenge the Bot to practice your
           skills.
